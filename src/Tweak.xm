@@ -58,6 +58,7 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloSubredditInfoCache.h"
+#import "ApolloNativeSubredditIcons.h"
 #import "ApolloAICloudBridge.h"
 #import "ApolloICloudReadState.h"
 #import "ApolloRateLimitMeter.h"
@@ -4337,7 +4338,15 @@ static BOOL ApolloDefaultsKeyChangesNativeFavorites(NSString *key) {
 %hook NSUserDefaults
 
 - (void)setObject:(id)value forKey:(NSString *)key {
-    %orig;
+    // Apollo's subreddit icon tracker saves only this launch's icons over the
+    // stored ones; keep the rest (see ApolloNativeSubredditIcons.h).
+    id saveValue = ApolloNativeSubredditIconValueForSave(self, value, key);
+    if (saveValue != value) {
+        ApolloLog(@"[SubredditIcons] tracker saved %lu icons; kept the saved ones it dropped (%lu in all)",
+                  (unsigned long)ApolloNativeSubredditIconNames(value).count,
+                  (unsigned long)ApolloNativeSubredditIconNames(saveValue).count);
+    }
+    %orig(saveValue, key);
     if (ApolloDefaultsKeyChangesActiveAccount(key)) {
         ApolloInvalidateActiveAccountUsernameCache();
     }
@@ -4420,6 +4429,9 @@ static BOOL ApolloDefaultsKeyChangesNativeFavorites(NSString *key) {
 // coming back to the app after a while away while it still holds (see %ctor).
 // At most once every 30s. Main thread.
 static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
+    // A limit that has refused nothing anybody was waiting on, while GraphQL
+    // keeps feeds and threads loading, has no notice to repeat.
+    if (ApolloWebJSONRateLimitIsQuiet(ApolloActiveWebSessionUsername())) return;
     static NSTimeInterval sLastShownAt = 0;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (now - sLastShownAt < 30.0) return;
@@ -4627,6 +4639,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyImgurAlbumFallbackProxies: @YES,
                                     UDKeyAutomaticUpdateChecks: @YES,
                                     UDKeyWebJSONEnabled: @NO,
+                                    UDKeyWebJSONGraphQLEnabled: @YES,
                                     UDKeyReduceRateLimiting: @NO,
                                     UDKeyReduceRateLimitingPauseAt: @70,
                                     UDKeyRateLimitWarnings: @NO,
@@ -5065,6 +5078,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     // installed below — in the simulator the keychain is virtualized by those
     // hooks, so reading before they're in place returns nothing.
     sWebJSONEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyWebJSONEnabled];
+    sWebJSONGraphQLEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyWebJSONGraphQLEnabled];
     sReduceRateLimiting = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyReduceRateLimiting];
     sReduceRateLimitingPauseAt = ApolloReduceRateLimitingClampPauseAt(
         [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyReduceRateLimitingPauseAt]);
