@@ -6,6 +6,7 @@
 #import "ApolloState.h"
 #import "ApolloWebJSON.h"              // ApolloWebJSONOptionalReadPause, ApolloWebJSONHasUsableSession
 #import "ApolloWebSessionStore.h"      // ApolloActiveWebSessionUsername
+#import "graphql/ApolloGQLRoute.h"     // ApolloGQLRouteSendRead, ApolloGQLRouteAnswersRequest
 
 NSString * const ApolloSubredditInfoUpdatedNotification = @"ApolloSubredditInfoUpdatedNotification";
 NSString * const ApolloSubredditNameKey = @"subredditName";
@@ -568,10 +569,12 @@ static BOOL ApolloSubredditInfoErrorIsTransient(NSError *error) {
     // with the web session cookie. While Reddit has that session rate-limited,
     // or Reduce Rate Limiting is saving the rest of its window, fall back to
     // the cached entry (or nothing) instead of adding to it; the subreddit's
-    // own posts are waiting on the same window to reset.
+    // own posts are waiting on the same window to reset. GraphQL has a budget
+    // of its own, so a fetch it would answer goes ahead
+    // (ApolloGQLRouteSendRead below).
     NSString *webSessionUsername = [self webSessionUsernameForRequest:request];
     NSTimeInterval budgetWait = ApolloWebJSONOptionalReadPause(webSessionUsername);
-    if (budgetWait > 0) {
+    if (budgetWait > 0 && !ApolloGQLRouteAnswersRequest(request)) {
         ApolloLog(@"[SubredditHeaders] Info fetch r/%@ held for %.0fs while optional lookups are paused for u/%@",
                   key, budgetWait, webSessionUsername);
         [self finishRequestForKey:key info:cached];
@@ -594,8 +597,7 @@ static BOOL ApolloSubredditInfoErrorIsTransient(NSError *error) {
         }
     };
 
-    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request
-                                                 completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    ApolloGQLRouteSendRead(request, self.session, ^(NSData *data, NSURLResponse *response, NSError *error) {
         typeof(self) strongSelf = weakSelf;
         if (!strongSelf) return;
         if (error) {
@@ -634,8 +636,7 @@ static BOOL ApolloSubredditInfoErrorIsTransient(NSError *error) {
             dispatch_async(strongSelf.queue, ^{ strongSelf.notFoundDates[key] = [NSDate date]; });
         }
         [strongSelf finishRequestForKey:key info:(info ?: cached)];
-    }];
-    [task resume];
+    });
 }
 
 - (void)enqueueRequestForSubreddit:(NSString *)subredditName forceRefresh:(BOOL)forceRefresh completion:(void (^)(ApolloSubredditInfo *info))completion {
