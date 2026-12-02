@@ -296,6 +296,16 @@ static NSArray<ApolloSettingsSearchEntry *> *ApolloSettingsSearchBuildIndex(UITr
     commentNavigator.rowTitle = @"Jump Button Navigation";
     [entries addObject:commentNavigator];
 
+    // Appended to Mark Read / Hiding Posts by ApolloShowHiddenPostsSettings.xm.
+    for (NSString *title in @[ @"Show Hidden Posts", @"Remember Per Subreddit" ]) {
+        ApolloSettingsSearchEntry *entry = [[ApolloSettingsSearchEntry alloc] init];
+        entry.title = title;
+        entry.breadcrumb = @"General → Mark Read / Hiding Posts → Subreddit Feeds";
+        entry.nativePath = @[ @"General", @"Mark Read / Hiding Posts" ];
+        entry.rowTitle = title;
+        [entries addObject:entry];
+    }
+
     // Resolve a leading icon for every result so the list is visually uniform:
     //   own row icon (captured above) → the parent screen/section's icon (by
     //   breadcrumb) → a neutral generic. Parent lookup consults both the live
