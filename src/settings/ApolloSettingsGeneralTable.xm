@@ -1,8 +1,9 @@
 // ApolloSettingsGeneralTable — the single owner of Apollo's native Settings >
 // General table geometry. Feature modules register row hides / injections via
 // the API in ApolloSettingsGeneralTable.h; this module turns the registry into
-// a per-screen display<->native row map and interposes an NSProxy as the
-// table's delegate + dataSource to apply it.
+// a per-screen display<->native row map and interposes an NSProxy (an
+// ApolloNativeTableProxy subclass) as the table's delegate + dataSource to
+// apply it.
 //
 // WHY A PROXY, NOT %hook: the screen is a Eureka FormViewController whose
 // delegate methods index straight into its form model
@@ -53,6 +54,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloNativeTableProxy.h"
 #import "ApolloSettingsGeneralTable.h"
 #import "ApolloSpelling.h"
 #import "ApolloSettingsTableViewController.h"
@@ -205,16 +207,7 @@ static NSIndexPath *ApolloGTNativeToDisplay(ApolloGTMapState *map, NSIndexPath *
 
 // MARK: - the delegate/dataSource proxy
 
-static void ApolloGTZeroReturn(NSInvocation *inv) {
-    NSUInteger len = inv.methodSignature.methodReturnLength;
-    if (len == 0) return;
-    uint8_t zeros[256] = {0};
-    if (len <= sizeof(zeros)) [inv setReturnValue:zeros];
-}
-
-@interface ApolloGTProxy : NSProxy {
-    __weak UIViewController *_vc;
-    __weak UITableView *_tableView;
+@interface ApolloGTProxy : ApolloNativeTableProxy {
     ApolloGTMapState *_map;
 }
 + (instancetype)proxyForVC:(UIViewController *)vc tableView:(UITableView *)tv map:(ApolloGTMapState *)map;
@@ -225,9 +218,7 @@ static void ApolloGTZeroReturn(NSInvocation *inv) {
 @implementation ApolloGTProxy
 
 + (instancetype)proxyForVC:(UIViewController *)vc tableView:(UITableView *)tv map:(ApolloGTMapState *)map {
-    ApolloGTProxy *proxy = [self alloc];   // NSProxy has no -init
-    proxy->_vc = vc;
-    proxy->_tableView = tv;
+    ApolloGTProxy *proxy = [[self alloc] initWithVC:vc tableView:tv];
     proxy->_map = map;
     return proxy;
 }
@@ -247,29 +238,6 @@ static void ApolloGTZeroReturn(NSInvocation *inv) {
         tv.dataSource = (id<UITableViewDataSource>)self;
         [tv reloadData];
     }
-}
-
-// Transparency: the proxy answers capability questions exactly as the VC would,
-// so UIKit's delegate-flag caching sees the native response surface.
-- (BOOL)respondsToSelector:(SEL)sel {
-    UIViewController *vc = _vc;
-    return vc ? [vc respondsToSelector:sel] : NO;
-}
-
-- (BOOL)conformsToProtocol:(Protocol *)protocol {
-    UIViewController *vc = _vc;
-    return vc ? [vc conformsToProtocol:protocol] : NO;
-}
-
-- (BOOL)isKindOfClass:(Class)cls {
-    UIViewController *vc = _vc;
-    return vc ? [vc isKindOfClass:cls] : NO;
-}
-
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel {
-    UIViewController *vc = _vc;
-    NSMethodSignature *sig = vc ? [vc methodSignatureForSelector:sel] : nil;
-    return sig ?: [NSMethodSignature signatureWithObjCTypes:"v@:"];
 }
 
 // The injected display slot never reaches Eureka. Policy:
@@ -322,13 +290,13 @@ static void ApolloGTZeroReturn(NSInvocation *inv) {
         if (inj.onSelect) inj.onSelect(vc);
         return;
     }
-    ApolloGTZeroReturn(inv);
+    ApolloNativeTableZeroReturn(inv);
 }
 
 - (void)forwardInvocation:(NSInvocation *)inv {
     UIViewController *vc = _vc;
     if (!vc) {
-        ApolloGTZeroReturn(inv);
+        ApolloNativeTableZeroReturn(inv);
         return;
     }
     SEL sel = inv.selector;
@@ -430,32 +398,10 @@ UIViewController *ApolloGeneralTableActiveVC(void) {
     return sApolloGTActiveVC;
 }
 
-static UITableView *ApolloGTFindTable(UIViewController *vc) {
-    // Eureka stores the table in a `tableView` ivar; subview walk as fallback
-    // (same pattern as ApolloSettings.xm's About injection).
-    Class cls = object_getClass(vc);
-    while (cls) {
-        Ivar iv = class_getInstanceVariable(cls, "tableView");
-        if (iv) {
-            id tv = object_getIvar(vc, iv);
-            if ([tv isKindOfClass:[UITableView class]]) return (UITableView *)tv;
-            break;
-        }
-        cls = class_getSuperclass(cls);
-    }
-    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:vc.view];
-    while (stack.count) {
-        UIView *v = stack.lastObject; [stack removeLastObject];
-        if ([v isKindOfClass:[UITableView class]]) return (UITableView *)v;
-        for (UIView *sub in v.subviews) [stack addObject:sub];
-    }
-    return nil;
-}
-
 void ApolloGeneralTableRefreshNativeRowConfigurations(void) {
     UIViewController *vc = sApolloGTActiveVC;
     if (!vc || !vc.viewIfLoaded.window) return;
-    UITableView *tv = ApolloGTFindTable(vc);
+    UITableView *tv = ApolloNativeTableFind(vc);
     if (!tv) return;
     for (NSIndexPath *indexPath in tv.indexPathsForVisibleRows) {
         ApolloGTApplyNativeRowConfigurations(vc, [tv cellForRowAtIndexPath:indexPath]);
@@ -464,7 +410,7 @@ void ApolloGeneralTableRefreshNativeRowConfigurations(void) {
 
 UITableViewCell *ApolloGeneralTableVisibleCellForTitle(UIViewController *vc, NSString *title) {
     if (!vc || !title || !vc.viewIfLoaded.window) return nil;
-    UITableView *tv = ApolloGTFindTable(vc);
+    UITableView *tv = ApolloNativeTableFind(vc);
     if (!tv) return nil;
     // When the title is a registered injection's anchor, resolve through the
     // scan-time anchor — it was disambiguated by section there (e.g. "Remember
@@ -500,7 +446,7 @@ static void ApolloGTScanAndInstall(UIViewController *vc) {
     if (objc_getAssociatedObject(vc, kApolloGTProxyKey)) return;
     if (sGTHideMatchers.count == 0 && sGTInjections.count == 0 &&
         sGTNativeRowConfigurations.count == 0) return;
-    UITableView *tv = ApolloGTFindTable(vc);
+    UITableView *tv = ApolloNativeTableFind(vc);
     if (!tv) {
         ApolloLog(@"[GeneralTable] no table view found; leaving the screen native");
         return;
