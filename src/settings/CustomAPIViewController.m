@@ -3335,9 +3335,34 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         }];
     feedSidebarContent.visible = feedSidebarStyle.visible;
 
+    // The sidebar follows these two rather than copying them: Feed Shortcuts
+    // (the Subreddits page's own row, same ID) and the subreddit list's icons.
+    ApolloSettingsRow *feedShortcuts =
+        [ApolloSettingsRow disclosureRowWithID:@"sub.feedShortcuts"
+                                         title:@"Feed Shortcuts"
+                                        detail:^NSString * {
+            return [NSString stringWithFormat:@"%@ · %@",
+                    [weakSelf subredditFeedIconStyleText], [weakSelf subredditFeedLayoutText]];
+        }
+                                          push:^UIViewController * { return ApolloSettingsRouteInstantiate(@"feed-shortcuts"); }];
+    feedShortcuts.visible = feedSidebarStyle.visible;
+    ApolloSettingsRow *showSubredditIcons =
+        [ApolloSettingsRow switchRowWithID:@"duo.showSubredditIcons"
+                                     title:@"Show Subreddit Icons"
+                                      isOn:^BOOL {
+            id value = [NSUserDefaults.standardUserDefaults objectForKey:UDKeyShowSubredditIconsInSubredditList];
+            return value ? [value boolValue] : YES;
+        }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyShowSubredditIconsInSubredditList];
+            [NSNotificationCenter.defaultCenter postNotificationName:ApolloSubredditListIconsChangedNotification object:nil];
+        }];
+    showSubredditIcons.visible = feedSidebarStyle.visible;
+
     return [ApolloSettingsSection sectionWithTitle:@"Sidebar"
                                             footer:@"When the Duo is open in landscape, the sidebar lists your feeds in place of the List button."
-                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent ]];
+                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent,
+                                                      feedShortcuts, showSubredditIcons ]];
 }
 
 // Shared with the Duo page while retaining the existing contextual entrance.
@@ -6638,5 +6663,10 @@ replacementString:(NSString *)string {
         openDisplay,
         sidebar
     ];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Subreddit List Sections can change it while this page is behind.
+    [self reloadRowWithID:@"duo.showSubredditIcons"];
 }
 @end
