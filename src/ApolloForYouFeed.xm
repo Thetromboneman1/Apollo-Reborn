@@ -70,11 +70,6 @@
 - (id)fullListingWithPath:(id)path parameters:(id)parameters pagination:(id)pagination completion:(id)completion;
 @end
 
-@interface UIAction (ApolloForYouPrivate)
-- (void (^)(UIAction *))handler;
-- (void)setHandler:(void (^)(UIAction *))handler;
-@end
-
 // Defined in ApolloSubredditHeaders.xm: the raw PostsType case tag, -1 if unreadable.
 extern NSInteger ApolloPostsTypeTagFromViewController(UIViewController *viewController);
 
@@ -148,15 +143,42 @@ static NSMutableDictionary<NSString *, ApolloFYSession *> *sApolloFYSessions; //
 static ApolloFYSession *sApolloFYCurrent;
 static CFAbsoluteTime sApolloFYHTMLBlockedUntil;
 static double sApolloFYLastRemaining = -1;
-static NSMutableSet<NSString *> *sApolloFYSignedOutUsers;
+static NSMutableDictionary<NSString *, NSString *> *sApolloFYRejectedCookies; // by username
 
 // Main thread only.
+static NSString *sApolloFYHomeUsername;
+static NSString *sApolloFYHomeCookie;
+static BOOL sApolloFYHasHomeRequest;
 static CFAbsoluteTime sApolloFYRefreshArmedAt;
 static BOOL sApolloFYSuppressRefreshArm;
 static __weak UIViewController *sApolloFYSortArmedVC;
 static CFAbsoluteTime sApolloFYSortArmedAt;
+static __weak UIViewController *sApolloFYTimeRangeOwner;
+static NSString *sApolloFYTimeRangeTitlePrefix;
+static CFTimeInterval sApolloFYTimeRangeArmedAt;
 static NSHashTable<UIViewController *> *sApolloFYHomeControllers;
 static BOOL sApolloFYFilterReloadPending;
+
+static void ApolloFYApplySortButtons(void);
+
+static NSString *ApolloFYClientUsername(RDKClient *client) {
+    id user = ApolloSendObject(client, @selector(currentUser));
+    id username = ApolloSendObject(user, @selector(username));
+    return [username isKindOfClass:[NSString class]] ? [username lowercaseString] : nil;
+}
+
+// Called off sApolloFYQueue. A replacement cookie can be used immediately,
+// including one renewed by another feature that shares the web session.
+static NSString *ApolloFYUsableCookie(NSString *username) {
+    if (username.length == 0) return nil;
+    NSString *cookie = ApolloWebSessionPollFor(username).cookieHeader;
+    if (cookie.length == 0) return nil;
+    __block BOOL rejected;
+    dispatch_sync(sApolloFYQueue, ^{
+        rejected = [sApolloFYRejectedCookies[username] isEqualToString:cookie];
+    });
+    return rejected ? nil : cookie;
+}
 
 static NSError *ApolloFYError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:kApolloFYErrorDomain code:code
@@ -213,14 +235,14 @@ static void ApolloFYFetchHTML(ApolloFYSession *session, void (^completion)(NSErr
         NSString *html = (status == 200 && data.length) ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         NSArray<NSString *> *ids = ApolloForYouFeedParsePostIDs(html);
         BOOL hasNext = ApolloForYouFeedHTMLHasNextPage(html);
-        BOOL signedIn = ApolloForYouFeedHTMLIsSignedIn(html);
+        BOOL requiresSignIn = ApolloForYouFeedResponseRequiresSignIn(status, html);
         double elapsed = (CFAbsoluteTimeGetCurrent() - started) * 1000.0;
 
         dispatch_async(sApolloFYQueue, ^{
             if (remaining >= 0) sApolloFYLastRemaining = remaining;
-            ApolloLog(@"[ForYou] html #%lu status=%ld bytes=%lu ids=%lu next=%d signedIn=%d remaining=%.0f reset=%.0f %.0fms err=%ld",
+            ApolloLog(@"[ForYou] html #%lu status=%ld bytes=%lu ids=%lu next=%d requiresSignIn=%d remaining=%.0f reset=%.0f %.0fms err=%ld",
                       (unsigned long)requestNumber, (long)status, (unsigned long)data.length, (unsigned long)ids.count,
-                      hasNext, signedIn, remaining, reset, elapsed, (long)error.code);
+                      hasNext, requiresSignIn, remaining, reset, elapsed, (long)error.code);
             if (error) {
                 completion(ApolloFYError(1, @"Couldn't load For You. Check your connection and pull to refresh."));
                 return;
@@ -233,13 +255,26 @@ static void ApolloFYFetchHTML(ApolloFYSession *session, void (^completion)(NSErr
                     ceil(wait / 60.0), wait > 60 ? @"s" : @""]));
                 return;
             }
-            if (status != 200 || !html) {
-                completion(ApolloFYError(3, [NSString stringWithFormat:@"Reddit couldn't load For You (HTTP %ld).", (long)status]));
+            if (requiresSignIn) {
+                // An older request can finish after the user signs in again.
+                // Only mark the cookie that is still in the account's store.
+                if ([ApolloWebSessionPollFor(session.username).cookieHeader isEqualToString:session.cookieHeader]) {
+                    sApolloFYRejectedCookies[session.username] = session.cookieHeader;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if ([sApolloFYHomeUsername isEqualToString:session.username] &&
+                        [sApolloFYHomeCookie isEqualToString:session.cookieHeader]) {
+                        sApolloFYHomeCookie = nil;
+                        ApolloFYApplySortButtons();
+                    }
+                });
+                session.htmlExhausted = YES;
+                [session.pendingIDs removeAllObjects];
+                completion(ApolloFYError(4, @"Your Reddit web sign-in has expired. Choose For You from the sort menu to sign in again."));
                 return;
             }
-            if (!signedIn) {
-                [sApolloFYSignedOutUsers addObject:session.username];
-                completion(ApolloFYError(4, @"Your Reddit web sign-in has expired. Choose For You from the sort menu to sign in again."));
+            if (status != 200 || !html) {
+                completion(ApolloFYError(3, [NSString stringWithFormat:@"Reddit couldn't load For You (HTTP %ld).", (long)status]));
                 return;
             }
 
@@ -310,6 +345,10 @@ static void ApolloFYHydrate(ApolloFYSession *session, RDKClient *client, void (^
     // straight to the original), so auth, API-Key-Free routing and the
     // response serializer's repairs all apply.
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (![session.username isEqualToString:ApolloFYClientUsername(client)]) {
+            done(nil, ApolloFYError(5, @"The Reddit account changed while loading For You."));
+            return;
+        }
         ((id (*)(id, SEL, id, id, id, id))objc_msgSend)(client, @selector(fullListingWithPath:parameters:pagination:completion:),
             @"api/info.json", @{ @"id": [batch componentsJoinedByString:@","] }, nil, done);
     });
@@ -450,58 +489,32 @@ static ApolloFYSession *ApolloFYNewSession(NSString *username, NSString *cookieH
 
 #pragma mark - Sort button
 
-static UIView *ApolloFYFindJumpBar(UIView *root) {
-    if (!root) return nil;
-    if (ApolloClassJumpBar && [root isMemberOfClass:ApolloClassJumpBar]) return root;
-    for (UIView *child in root.subviews) {
-        UIView *match = ApolloFYFindJumpBar(child);
-        if (match) return match;
-    }
-    return nil;
-}
-
-static NSString *ApolloFYVisibleLabelText(UIView *root) {
-    if (!root || root.hidden || root.alpha < 0.01) return nil;
-    if ([root isKindOfClass:UILabel.class]) {
-        NSString *text = ((UILabel *)root).text;
-        if (text.length) return text;
-    }
-    for (UIView *child in root.subviews) {
-        NSString *text = ApolloFYVisibleLabelText(child);
-        if (text.length) return text;
-    }
-    return nil;
-}
-
-static NSString *ApolloFYJumpBarTitle(UIViewController *vc) {
-    // Liquid Glass hosts JumpBar in UINavigationBar instead of leaving Home in
-    // navigationItem.title. Read the visible view hierarchy rather than
-    // Swift Optional ivar storage, which is not object-layout safe.
-    UIView *jumpBar = ApolloFYFindJumpBar(vc.navigationController.navigationBar);
-    if (!jumpBar) jumpBar = ApolloFYFindJumpBar(vc.view);
-    return ApolloFYVisibleLabelText(jumpBar) ?: jumpBar.accessibilityLabel;
-}
-
 static UIViewController *ApolloFYHomeOwner(UIViewController *vc) {
     Class postsClass = ApolloClassPostsViewController;
     if (!postsClass || ![vc isKindOfClass:postsClass]) return nil;
-    // Home's PostsType tag is 6 (ApolloGalleryMenu.xm measured it). Classic
-    // Apollo keeps the second lock in the controller title; Liquid Glass moves
-    // it into JumpBar and leaves both controller title properties empty.
-    NSInteger tag = ApolloPostsTypeTagFromViewController(vc);
-    NSString *controllerTitle = vc.navigationItem.title ?: vc.title;
-    NSString *jumpBarTitle = ApolloFYJumpBarTitle(vc);
-    return ApolloForYouFeedIsHomeIdentity(tag, controllerTitle, jumpBarTitle) ? vc : nil;
+    // Home's PostsType tag is 6 (ApolloGalleryMenu.xm measured it). The Duo
+    // Jump Bar supplies its own title view and leaves navigationItem.title nil.
+    return ApolloPostsTypeTagFromViewController(vc) == 6 ? vc : nil;
+}
+
+// Home's request knows which account Apollo is loading even during a switch,
+// before Apollo persists the new index. A nil request username means Home is
+// anonymous; consult the live account only before Home has made a request.
+static NSString *ApolloFYHomeUsername(void) {
+    return sApolloFYHasHomeRequest ? sApolloFYHomeUsername : ApolloFYClientUsername(ApolloActiveAccountClient());
+}
+
+static BOOL ApolloFYActiveForHome(void) {
+    return ApolloForYouFeedEnabled() && sApolloFYHomeCookie != nil;
 }
 
 static char kApolloFYOriginalSortImageKey;
+static char kApolloFYOriginalSortLabelKey;
 static char kApolloFYOurSortImageKey;
 
-// Swap Home's sort button to the sparkles glyph while For You is on, and back.
+// Swap Home's sort button to sparkles when this account can load For You.
 static void ApolloFYApplySortButton(UIViewController *vc) {
     if (!ApolloFYHomeOwner(vc)) return;
-    // Home's title can arrive after its first viewWillAppear, so every Home
-    // entry point registers it here.
     [sApolloFYHomeControllers addObject:vc];
     UIButton *button = ApolloObjectIvar(vc, "sortButton");
     if (![button isKindOfClass:[UIButton class]]) {
@@ -510,11 +523,12 @@ static void ApolloFYApplySortButton(UIViewController *vc) {
     }
     UIImage *current = [button imageForState:UIControlStateNormal];
     UIImage *ours = objc_getAssociatedObject(button, &kApolloFYOurSortImageKey);
-    if (ApolloForYouFeedEnabled()) {
+    if (ApolloFYActiveForHome()) {
         if (ours && current == ours) return;
         UIImage *sparkles = ApolloActionMenuSymbolIcon(kApolloFYSymbol) ?: [UIImage systemImageNamed:kApolloFYSymbol];
         if (!sparkles) return;
         objc_setAssociatedObject(button, &kApolloFYOriginalSortImageKey, current, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!ours) objc_setAssociatedObject(button, &kApolloFYOriginalSortLabelKey, button.accessibilityLabel, OBJC_ASSOCIATION_COPY_NONATOMIC);
         objc_setAssociatedObject(button, &kApolloFYOurSortImageKey, sparkles, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [button setImage:sparkles forState:UIControlStateNormal];
         button.accessibilityLabel = @"Sort: For You";
@@ -525,8 +539,9 @@ static void ApolloFYApplySortButton(UIViewController *vc) {
         if (current == ours) {
             [button setImage:objc_getAssociatedObject(button, &kApolloFYOriginalSortImageKey) forState:UIControlStateNormal];
         }
-        button.accessibilityLabel = nil;
+        button.accessibilityLabel = objc_getAssociatedObject(button, &kApolloFYOriginalSortLabelKey);
         objc_setAssociatedObject(button, &kApolloFYOriginalSortImageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(button, &kApolloFYOriginalSortLabelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(button, &kApolloFYOurSortImageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
@@ -564,14 +579,12 @@ static void ApolloFYShowAlert(UIViewController *presenter, NSString *message) {
 
 static void ApolloFYActivate(UIViewController *owner) {
     if (!owner) return;
-    NSString *username = ApolloActiveAccountUsername();
+    NSString *username = ApolloFYHomeUsername();
     if (username.length == 0) {
         ApolloFYShowAlert(owner, @"Sign in to a Reddit account to see posts picked for you.");
         return;
     }
-    __block BOOL signedOut = NO;
-    dispatch_sync(sApolloFYQueue, ^{ signedOut = [sApolloFYSignedOutUsers containsObject:username.lowercaseString]; });
-    if (ApolloWebSessionPollFor(username) && !signedOut) {
+    if (ApolloFYUsableCookie(username)) {
         ApolloFYSetEnabled(YES);
         ApolloFYReload(owner);
         return;
@@ -585,10 +598,10 @@ static void ApolloFYActivate(UIViewController *owner) {
     ApolloWebSessionLoginViewController *login = [ApolloWebSessionLoginViewController
         loginControllerForUsername:username completion:^(BOOL success) {
             UIViewController *strongOwner = weakOwner;
-            if (!success || !strongOwner) return;
+            if (!success || !strongOwner || ![ApolloFYHomeUsername() isEqualToString:username]) return;
             dispatch_sync(sApolloFYQueue, ^{
-                [sApolloFYSignedOutUsers removeObject:username.lowercaseString];
-                if ([sApolloFYCurrent.username isEqualToString:username.lowercaseString]) sApolloFYCurrent = nil;
+                [sApolloFYRejectedCookies removeObjectForKey:username];
+                if ([sApolloFYCurrent.username isEqualToString:username]) sApolloFYCurrent = nil;
             });
             ApolloFYSetEnabled(YES);
             ApolloFYReload(strongOwner);
@@ -603,15 +616,19 @@ static void ApolloFYActivate(UIViewController *owner) {
 // sheet it builds. Same arm-and-claim as ApolloGalleryMenu.xm.
 static char kApolloFYSortOwnerKey;
 
+static void ApolloFYRememberSortOwner(id actionController, UIViewController *owner) {
+    NSHashTable *holder = [NSHashTable weakObjectsHashTable];
+    [holder addObject:owner];
+    objc_setAssociatedObject(actionController, &kApolloFYSortOwnerKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static UIViewController *ApolloFYSortOwnerForController(id actionController) {
     if (!actionController) return nil;
     NSHashTable *holder = objc_getAssociatedObject(actionController, &kApolloFYSortOwnerKey);
     if (holder) return holder.anyObject;
     UIViewController *armed = sApolloFYSortArmedVC;
     if (!armed || CACurrentMediaTime() - sApolloFYSortArmedAt > kApolloFYSortArmGraceSeconds) return nil;
-    holder = [NSHashTable weakObjectsHashTable];
-    [holder addObject:armed];
-    objc_setAssociatedObject(actionController, &kApolloFYSortOwnerKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloFYRememberSortOwner(actionController, armed);
     sApolloFYSortArmedVC = nil;
     return armed;
 }
@@ -621,32 +638,35 @@ static BOOL ApolloFYIsSortSheetTitle(NSString *title) {
     return [title hasPrefix:@"Sort by"] && [title rangeOfString:@" for"].location == NSNotFound;
 }
 
+static BOOL ApolloFYObserveTimeRangeSheet(id actionController, NSString *menuTitle) {
+    UIViewController *owner = sApolloFYTimeRangeOwner;
+    if (!owner || CACurrentMediaTime() - sApolloFYTimeRangeArmedAt > kApolloFYSortArmGraceSeconds ||
+        ![menuTitle hasPrefix:sApolloFYTimeRangeTitlePrefix]) return NO;
+    ApolloFYRememberSortOwner(actionController, owner);
+    sApolloFYTimeRangeOwner = nil;
+    return YES;
+}
+
+static void ApolloFYNativeSortSelected(id actionController, uint16_t kind) {
+    UIViewController *owner = ApolloFYSortOwnerForController(actionController);
+    if (!owner) return;
+
+    // Apollo's Top (87) and Controversial (83) only open a time-range sheet.
+    // Glass can invoke these rows to prefetch that sheet before any user tap.
+    if (kind == 87 || kind == 83) {
+        sApolloFYTimeRangeOwner = owner;
+        sApolloFYTimeRangeArmedAt = CACurrentMediaTime();
+        sApolloFYTimeRangeTitlePrefix = kind == 87 ? @"Sort by Top for" : @"Sort by Controversial for";
+        return;
+    }
+    ApolloFYSetEnabled(NO);
+}
+
 static void ApolloFYPerformFromMenu(id actionController) {
     UIViewController *owner = ApolloFYSortOwnerForController(actionController);
     if (!owner) return;
-    if (ApolloForYouFeedEnabled()) return; // already showing For You
     dispatch_block_t activate = ^{ ApolloFYActivate(owner); };
     if (!ApolloNativeActionMenuPerformAfterDismissal(actionController, activate)) activate();
-}
-
-// Native sort rows turn For You off before Apollo applies their sort (which
-// reloads Home itself). UIAction's handler is a private read/write property.
-static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
-    for (UIMenuElement *element in elements) {
-        if ([element isKindOfClass:[UIMenu class]]) {
-            ApolloFYWrapNativeSortActions(((UIMenu *)element).children);
-            continue;
-        }
-        if (![element isKindOfClass:[UIAction class]]) continue;
-        UIAction *action = (UIAction *)element;
-        if (![action respondsToSelector:@selector(handler)] || ![action respondsToSelector:@selector(setHandler:)]) continue;
-        void (^original)(UIAction *) = [action handler];
-        if (!original) continue;
-        [action setHandler:^(UIAction *sender) {
-            ApolloFYSetEnabled(NO);
-            original(sender);
-        }];
-    }
 }
 
 #pragma mark - Hooks
@@ -663,26 +683,48 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
     BOOL isFirstPage = after.length == 0;
     // Pages of a For You feed already on screen keep coming from it even if the
     // mode was switched off mid-scroll; Home's own pages pass through.
-    if (!isTokenPage && !(isFirstPage && ApolloForYouFeedEnabled())) return %orig;
-    if (isFirstPage && ApolloOfflineModeIsServing()) {
+    if (!isTokenPage && !isFirstPage) return %orig;
+
+    // The request's client is authoritative. The persisted account index can
+    // still name the outgoing account when Apollo reloads Home on a switch.
+    NSString *username = ApolloFYClientUsername(self);
+    BOOL forYouEnabled = isFirstPage && ApolloForYouFeedEnabled();
+    if (forYouEnabled && ApolloOfflineModeIsServing()) {
         // For You needs the web; the Offline Mode batch answers Home's own listing.
         ApolloLog(@"[ForYou] offline library is serving; showing the saved Home feed");
-        return %orig;
+        forYouEnabled = NO;
+    }
+    NSString *cookie = forYouEnabled ? ApolloFYUsableCookie(username) : nil;
+    BOOL forceNew = NO;
+    if (isFirstPage) {
+        dispatch_block_t updateHome = ^{
+            sApolloFYHomeUsername = username;
+            sApolloFYHomeCookie = cookie;
+            sApolloFYHasHomeRequest = YES;
+            ApolloFYApplySortButtons();
+        };
+        if (NSThread.isMainThread) {
+            forceNew = CFAbsoluteTimeGetCurrent() - sApolloFYRefreshArmedAt < kApolloFYRefreshArmSeconds;
+            sApolloFYRefreshArmedAt = 0;
+            updateHome();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), updateHome);
+        }
     }
 
-    NSString *username = ApolloActiveAccountUsername().lowercaseString;
-    ApolloWebSessionEntry *webSession = username.length ? ApolloWebSessionPollFor(username) : nil;
-    if (isFirstPage && webSession.cookieHeader.length == 0) {
-        // Signed out, or the web session is gone: Home as usual.
-        ApolloLog(@"[ForYou] no web session for the active account; showing Home");
+    if (isFirstPage && !cookie) {
+        if (forYouEnabled) ApolloLog(@"[ForYou] no usable web session for Home's account; showing Home");
         return %orig;
     }
-
-    BOOL forceNew = isFirstPage && CFAbsoluteTimeGetCurrent() - sApolloFYRefreshArmedAt < kApolloFYRefreshArmSeconds;
-    if (forceNew) sApolloFYRefreshArmedAt = 0;
     RDKClient *client = (RDKClient *)self;
+    NSURLSessionDataTask *placeholder = ApolloFYPlaceholderTask();
     ApolloFYPageCompletion deliver = ^(NSDictionary *listing, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            // Apollo cancels its task when it replaces a load. A switch can
+            // also leave an old completion queued for the same Home controller.
+            if (placeholder.state == NSURLSessionTaskStateCanceling || placeholder.state == NSURLSessionTaskStateCompleted) return;
+            if (sApolloFYHasHomeRequest && sApolloFYHomeUsername != username &&
+                ![sApolloFYHomeUsername isEqualToString:username]) return;
             completion(listing, error);
             ApolloFYApplySortButtons();
         });
@@ -694,9 +736,10 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
         if (isTokenPage) {
             session = sApolloFYSessions[tokenSession];
             index = tokenIndex;
-            if (!session) {
-                // A page of a feed that has since been replaced: end it there.
-                ApolloLog(@"[ForYou] page for a replaced feed %@; ending it", tokenSession);
+            if (!session || ![session.username isEqualToString:username] ||
+                [sApolloFYRejectedCookies[username] isEqualToString:session.cookieHeader]) {
+                // Stale cursors must never replay or hydrate another account's posts.
+                ApolloLog(@"[ForYou] page for an unavailable feed %@; ending it", tokenSession);
                 deliver(ApolloForYouFeedListing(@[], nil), nil);
                 return;
             }
@@ -704,6 +747,7 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
             ApolloFYSession *current = sApolloFYCurrent;
             BOOL reusable = current && !forceNew && [current.username isEqualToString:username] &&
                             current.hideInteractivePosts == ApolloFYHideInteractivePosts() &&
+                            [current.cookieHeader isEqualToString:cookie] &&
                             CFAbsoluteTimeGetCurrent() - current.createdAt < kApolloFYSessionReuseSeconds &&
                             current.items.count > 0;
             if (reusable) {
@@ -711,13 +755,13 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
                 ApolloLog(@"[ForYou] replaying feed %@ (%lu posts, %.0fs old)", current.identifier,
                           (unsigned long)current.items.count, CFAbsoluteTimeGetCurrent() - current.createdAt);
             } else {
-                session = ApolloFYNewSession(username, webSession.cookieHeader);
+                session = ApolloFYNewSession(username, cookie);
                 ApolloLog(@"[ForYou] new feed %@ (refresh=%d)", session.identifier, forceNew);
             }
         }
         ApolloFYServe(session, client, index, deliver);
     });
-    return ApolloFYPlaceholderTask();
+    return placeholder;
 }
 
 %end
@@ -727,10 +771,9 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     UIViewController *vc = (UIViewController *)self;
-    if (!ApolloFYHomeOwner(vc)) return;
-    [sApolloFYHomeControllers addObject:vc];
     ApolloFYApplySortButton(vc);
-    if (sApolloFYFilterReloadPending && ApolloForYouFeedEnabled()) {
+    // A filter change while Home was hidden reloads the For You feed on return.
+    if (sApolloFYFilterReloadPending && ApolloForYouFeedEnabled() && ApolloFYHomeOwner(vc)) {
         sApolloFYFilterReloadPending = NO;
         ApolloFYReload(vc);
     }
@@ -782,7 +825,7 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
     }
     sApolloFYQueue = dispatch_queue_create("com.apolloreborn.foryou", DISPATCH_QUEUE_SERIAL);
     sApolloFYSessions = [NSMutableDictionary dictionary];
-    sApolloFYSignedOutUsers = [NSMutableSet set];
+    sApolloFYRejectedCookies = [NSMutableDictionary dictionary];
     sApolloFYHomeControllers = [NSHashTable weakObjectsHashTable];
     [[NSNotificationCenter defaultCenter]
         addObserverForName:ApolloForYouFeedFilterChangedNotification
@@ -823,18 +866,22 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
         (void)actionController; (void)donor;
         return ApolloActionMenuSymbolIcon(kApolloFYSymbol) ?: [UIImage systemImageNamed:kApolloFYSymbol];
     };
-    spec.checked = ^BOOL(id actionController) {
-        (void)actionController;
-        return ApolloForYouFeedEnabled();
-    };
     spec.perform = ^(id actionController) {
         ApolloFYPerformFromMenu(actionController);
+    };
+    spec.observesNativeRows = ^BOOL(id actionController, NSString *menuTitle) {
+        return ApolloFYObserveTimeRangeSheet(actionController, menuTitle);
+    };
+    spec.nativeRowSelected = ^(id actionController, uint16_t kind) {
+        ApolloFYNativeSortSelected(actionController, kind);
+    };
+    spec.hidesNativeCheckmarks = ^BOOL(__unused id actionController) {
+        return ApolloFYActiveForHome();
     };
     // Glass menu: For You leads the sort list in its own group, checked while
     // it's the active feed, and every native sort row switches it off first.
     spec.buildElement = ^(id actionController, NSMutableArray<UIMenuElement *> *children) {
         if (!ApolloFYSortOwnerForController(actionController)) return;
-        ApolloFYWrapNativeSortActions(children);
         __weak id weakController = actionController;
         UIImage *icon = ApolloActionMenuSymbolIcon(kApolloFYSymbol) ?: [UIImage systemImageNamed:kApolloFYSymbol];
         UIAction *forYou = [UIAction actionWithTitle:kApolloFYTitle
@@ -844,7 +891,7 @@ static void ApolloFYWrapNativeSortActions(NSArray<UIMenuElement *> *elements) {
             ApolloFYPerformFromMenu(weakController);
         }];
         if (@available(iOS 15.0, *)) forYou.subtitle = @"Picked by Reddit";
-        forYou.state = ApolloForYouFeedEnabled() ? UIMenuElementStateOn : UIMenuElementStateOff;
+        forYou.state = ApolloFYActiveForHome() ? UIMenuElementStateOn : UIMenuElementStateOff;
         UIMenu *section = [UIMenu menuWithTitle:@""
                                           image:nil
                                      identifier:nil
