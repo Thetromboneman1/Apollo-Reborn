@@ -234,6 +234,7 @@ NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
 
 BOOL sWebJSONEnabled = NO;
+BOOL sSuspensionBannerEnabled = YES;
 BOOL sReduceRateLimiting = NO;
 NSInteger sReduceRateLimitingPauseAt = 70;
 BOOL sRateLimitWarnings = NO;

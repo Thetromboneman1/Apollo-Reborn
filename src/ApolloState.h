@@ -718,6 +718,10 @@ extern NSInteger sReduceRateLimitingPauseAt;
 // floating gauge (ApolloRateLimitMeter.h). Both default NO.
 extern BOOL sRateLimitWarnings;
 extern BOOL sRateLimitMeter;
+// Suspension Banner (UDKeySuspensionBannerEnabled): the red banner that says
+// Reddit has suspended the account in use (ApolloSuspensionBanner.h).
+// Default YES.
+extern BOOL sSuspensionBannerEnabled;
 // Use Route Updates (UDKeyKeylessRouteUpdates): keyless-routes.json may adjust
 // the API-Key-Free route table (ApolloWebJSONRouteUpdates.h). Default YES.
 extern BOOL sKeylessRouteUpdates;
