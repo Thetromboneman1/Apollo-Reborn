@@ -23,6 +23,11 @@
 // See ApolloSettingsGeneralTable.xm for the display<->native row map and the
 // delegate/dataSource proxy, and docs/settings-general-table-refactor-plan.md for
 // the full design and its verified assumptions.
+//
+// The proxy's base class is shared in ApolloNativeTableProxy.h. Other native
+// Eureka screens that only need one tweak-owned section after their native
+// sections use ApolloNativeTableAppendSection() from there (e.g. Mark Read /
+// Hiding Posts, owned by ApolloShowHiddenPostsSettings.xm).
 
 #import <UIKit/UIKit.h>
 

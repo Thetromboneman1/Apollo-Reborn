@@ -7,7 +7,6 @@
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloSignInSplash.h"
 #import "ApolloSpelling.h"
-#import "ApolloShowHiddenPosts.h"
 #import "settings/ApolloSiriSettingsViewController.h"
 #import "ApolloCommon.h"
 #import "ApolloAppIcon.h"
@@ -34,6 +33,7 @@
 #import "ApolloWebSessionStore.h"
 #import "ApolloRateLimitMeter.h"
 #import "settings/ApolloRateLimitSettingsViewController.h"
+#import "ApolloSuspensionBanner.h"
 #import "ApolloWebJSONRouteUpdates.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "ApolloKagiSearch.h"         // Kagi Session Link (Search tab's Kagi mode)
@@ -85,6 +85,7 @@
 #import "settings/ApolloReportViewController.h"
 #import "crash/ApolloCrashManager.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
@@ -2001,6 +2002,27 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ webJSON, webSessionLogin, rateLimit, routeStatus, modernChat, modernModmail ]];
 }
 
+// Reddit's red bar for a suspended account, as Apollo's banner
+// (ApolloSuspensionBanner.h). App-wide and shown whatever way the account
+// signs in, so it has a section of its own rather than a place among the
+// API-Key-Free rows. The same detail-carrying switch cell as this screen's
+// other switches.
+- (ApolloSettingsSection *)buildAPIKeysSuspensionSection {
+    __weak typeof(self) weakSelf = self;
+    ApolloSettingsRow *banner =
+        [ApolloSettingsRow customRowWithID:@"api.suspensionBanner"
+                                      cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
+            return [weakSelf switchCellWithIdentifier:@"Cell_API_SuspensionBanner"
+                                                label:@"Suspension Banner"
+                                               detail:@"Shows a red banner when Reddit has suspended your account. Tap its ••• for fewer reminders."
+                                                   on:sSuspensionBannerEnabled
+                                               action:@selector(suspensionBannerSwitchToggled:)]
+                ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        }
+                                  onSelect:nil];
+    return [ApolloSettingsSection sectionWithTitle:@"Suspended Accounts" footer:nil rows:@[ banner ]];
+}
+
 - (ApolloSettingsSection *)buildAPIKeysExtrasSection {
     __weak typeof(self) weakSelf = self;
 
@@ -3335,9 +3357,34 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         }];
     feedSidebarContent.visible = feedSidebarStyle.visible;
 
+    // The sidebar follows these two rather than copying them: Feed Shortcuts
+    // (the Subreddits page's own row, same ID) and the subreddit list's icons.
+    ApolloSettingsRow *feedShortcuts =
+        [ApolloSettingsRow disclosureRowWithID:@"sub.feedShortcuts"
+                                         title:@"Feed Shortcuts"
+                                        detail:^NSString * {
+            return [NSString stringWithFormat:@"%@ · %@",
+                    [weakSelf subredditFeedIconStyleText], [weakSelf subredditFeedLayoutText]];
+        }
+                                          push:^UIViewController * { return ApolloSettingsRouteInstantiate(@"feed-shortcuts"); }];
+    feedShortcuts.visible = feedSidebarStyle.visible;
+    ApolloSettingsRow *showSubredditIcons =
+        [ApolloSettingsRow switchRowWithID:@"duo.showSubredditIcons"
+                                     title:@"Show Subreddit Icons"
+                                      isOn:^BOOL {
+            id value = [NSUserDefaults.standardUserDefaults objectForKey:UDKeyShowSubredditIconsInSubredditList];
+            return value ? [value boolValue] : YES;
+        }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyShowSubredditIconsInSubredditList];
+            [NSNotificationCenter.defaultCenter postNotificationName:ApolloSubredditListIconsChangedNotification object:nil];
+        }];
+    showSubredditIcons.visible = feedSidebarStyle.visible;
+
     return [ApolloSettingsSection sectionWithTitle:@"Sidebar"
                                             footer:@"When the Duo is open in landscape, the sidebar lists your feeds in place of the List button."
-                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent ]];
+                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent,
+                                                      feedShortcuts, showSubredditIcons ]];
 }
 
 // Shared with the Duo page while retaining the existing contextual entrance.
@@ -3422,55 +3469,6 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
                                             footer:nil
                                               rows:@[ feedShortcuts, subredditSections,
                                                       perAccountFavorites, sortFavoritesAlphabetically, confirmFavoriteToggle ]];
-}
-
-- (ApolloSettingsSection *)buildSubredditFeedsSection {
-    __weak typeof(self) weakSelf = self;
-
-    ApolloSettingsRow *showHiddenPosts =
-        [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPosts"
-                                     title:@"Show Hidden Posts"
-                                      isOn:^BOOL { return sShowHiddenPostsInSubreddits; }
-                                  onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsInSubreddits = sender.isOn;
-                                      [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
-                                                                              forKey:UDKeyShowHiddenPostsInSubreddits];
-                                  }];
-    ApolloSettingsRow *rememberPerSubreddit =
-        [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPostsRemember"
-                                     title:@"Remember Per Subreddit"
-                                      isOn:^BOOL { return sShowHiddenPostsRememberPerSubreddit; }
-                                  onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsRememberPerSubreddit = sender.isOn;
-                                      [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
-                                                                              forKey:UDKeyShowHiddenPostsRememberPerSubreddit];
-                                      if (sender.isOn) ApolloShowHiddenSaveSessionChoices([NSUserDefaults standardUserDefaults]);
-                                      [weakSelf visibilityDidChange];
-                                  }];
-    ApolloSettingsRow *resetChoices =
-        [ApolloSettingsRow buttonRowWithID:@"sub.showHiddenPostsReset"
-                                     title:@"Reset Subreddit Choices"
-                                    action:^{ [weakSelf promptResetShowHiddenChoices]; }];
-    resetChoices.visible = ^BOOL {
-        return ApolloShowHiddenSavedChoiceCount([NSUserDefaults standardUserDefaults]) > 0;
-    };
-
-    return [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
-                                            footer:@"Show Hidden Posts: posts you hid show up again in subreddit feeds. Home, Popular, All and multireddits still hide them. Reddit's \"hide posts I voted on\" options don't apply in these feeds either. Pull to refresh an open feed.\n\nA subreddit's ••• menu changes this for that subreddit until Apollo quits. Remember Per Subreddit keeps that choice."
-                                              rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
-}
-
-- (void)promptResetShowHiddenChoices {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset Subreddit Choices?"
-                                                                   message:@"Every subreddit goes back to the Show Hidden Posts setting."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        ApolloShowHiddenClearChoices([NSUserDefaults standardUserDefaults]);
-        [weakSelf visibilityDidChange];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (ApolloSettingsSection *)buildSubredditsLayoutSection {
@@ -3944,7 +3942,20 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     crashReports.iconSystemName = @"bandage";
     crashReports.iconTileColor = [UIColor systemOrangeColor];
 
-    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil rows:@[ heartbeat, updateChecks, crashReports ]];
+    // What Apollo sends Reddit that is the same for every account on this
+    // install (src/ApolloRedditTracking.h).
+    ApolloSettingsRow *redditTracking =
+        [ApolloSettingsRow disclosureRowWithID:@"privacy.redditTracking"
+                                         title:@"Reddit Tracking"
+                                        detail:nil
+                                          push:^UIViewController * {
+            return [[ApolloRedditTrackingViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    redditTracking.iconSystemName = @"eye.slash";
+    redditTracking.iconTileColor = [UIColor systemIndigoColor];
+
+    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil
+                                              rows:@[ heartbeat, updateChecks, crashReports, redditTracking ]];
 }
 
 // An opt-in integration belongs near Setup, with its own explanation rather
@@ -5436,6 +5447,12 @@ replacementString:(NSString *)string {
     ApolloRateLimitMeterSettingsChanged();
 }
 
+- (void)suspensionBannerSwitchToggled:(UISwitch *)sender {
+    sSuspensionBannerEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeySuspensionBannerEnabled];
+    ApolloSuspensionBannerSettingDidChange();
+}
+
 // Modern Chat / Modmail are a plain app-wide choice for every account.
 - (void)modernRedditChatSwitchToggled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyUseModernRedditChat];
@@ -6011,6 +6028,7 @@ replacementString:(NSString *)string {
     return @[ [self buildAPIKeysDefaultSection],
               [self buildAPIKeysKagiSection],
               [self buildAPIKeysSignInSection],
+              [self buildAPIKeysSuspensionSection],
               [self buildAPIKeysExperimentalSection],
               [self buildAPIKeysExtrasSection] ];
 }
@@ -6117,7 +6135,6 @@ replacementString:(NSString *)string {
 }
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     return [@[ [self buildSubredditsMainSection],
-               [self buildSubredditFeedsSection],
                [self buildSubredditsLayoutSection] ]
         arrayByAddingObjectsFromArray:[self buildSubredditsSearchSections]];
 }
@@ -6638,5 +6655,10 @@ replacementString:(NSString *)string {
         openDisplay,
         sidebar
     ];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Subreddit List Sections can change it while this page is behind.
+    [self reloadRowWithID:@"duo.showSubredditIcons"];
 }
 @end

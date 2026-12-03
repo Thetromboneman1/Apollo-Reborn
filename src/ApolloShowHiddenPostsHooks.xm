@@ -7,9 +7,10 @@
 // pages and later pages alike, so the parameter is added there, for single
 // subreddits only. Home, Popular, All and multireddits keep hiding.
 //
-// Settings > Features > Subreddits sets the default. A subreddit's ••• menu
-// flips it for that subreddit until the app quits, or for good with Remember
-// Per Subreddit (choices are kept in ApolloShowHiddenPosts.m).
+// Settings > General > Mark Read / Hiding Posts sets the default
+// (ApolloShowHiddenPostsSettings.xm). A subreddit's ••• menu flips it for that
+// subreddit until the app quits, or for good with Remember Per Subreddit
+// (choices are kept in ApolloShowHiddenPosts.m).
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -19,8 +20,8 @@
 #import "ApolloActionMenuLayout.h"
 #import "ApolloCommon.h"
 #import "ApolloShowHiddenPosts.h"
-#import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
+#import "ApolloWebJSON.h"
 
 // Defined in ApolloSubredditHeaders.xm: the feed's PostsType case (0 is a
 // single subreddit; -1 when unreadable) and the slug it shows.
@@ -30,11 +31,10 @@ extern NSString *ApolloSubredditNameFromViewController(UIViewController *viewCon
 @interface RDKClient : NSObject
 @end
 
-static BOOL ApolloShowHiddenPostsEnabledForSubreddit(NSString *subreddit) {
-    if (subreddit.length == 0) return NO;
-    NSNumber *choice = ApolloShowHiddenChoiceForSubreddit(subreddit, sShowHiddenPostsRememberPerSubreddit,
-                                                          [NSUserDefaults standardUserDefaults]);
-    return choice ? choice.boolValue : sShowHiddenPostsInSubreddits;
+// Reddit ignores show=all for API-key-free accounts on every route they use.
+static BOOL ApolloShowHiddenListingEnabled(NSString *subreddit) {
+    if (ApolloWebJSONHasUsableSession()) return NO;
+    return ApolloShowHiddenEnabledForSubreddit(subreddit, [NSUserDefaults standardUserDefaults]);
 }
 
 // ApolloListEmptyState.xm hooks the same method and sends a Random feed's
@@ -44,7 +44,7 @@ static BOOL ApolloShowHiddenPostsEnabledForSubreddit(NSString *subreddit) {
 
 - (id)listingTaskWithPath:(NSString *)path parameters:(id)parameters pagination:(id)pagination completion:(id)completion {
     NSString *subreddit = ApolloShowHiddenSubredditForListingPath(path);
-    if (!ApolloShowHiddenPostsEnabledForSubreddit(subreddit)) return %orig;
+    if (!ApolloShowHiddenListingEnabled(subreddit)) return %orig;
     ApolloLog(@"[ShowHidden] r/%@: listing includes hidden posts", subreddit);
     return %orig(path, ApolloShowHiddenListingParameters(parameters), pagination, completion);
 }
@@ -54,10 +54,11 @@ static BOOL ApolloShowHiddenPostsEnabledForSubreddit(NSString *subreddit) {
 #pragma mark - ••• menu
 
 // The subreddit a feed's ••• sheet belongs to, when it is a single subreddit
-// and an account is signed in (signed out, nothing is hidden). Nil otherwise.
+// and an account with an API key is signed in. Nil otherwise: signed out,
+// nothing is hidden, and API-key-free accounts can't use show=all.
 static NSString *ApolloShowHiddenMenuSubreddit(id actionController) {
     if (![ApolloActionMenuContextForController(actionController) isEqualToString:ApolloActionMenuContextFeed]) return nil;
-    if (ApolloActiveAccountUsername().length == 0) return nil;
+    if (ApolloActiveAccountUsername().length == 0 || ApolloWebJSONHasUsableSession()) return nil;
     UIViewController *feed = ApolloActionMenuOwnerForController(actionController);
     // A Random feed names the community it shows, but loads r/random, which
     // the request hook leaves alone.
@@ -72,11 +73,10 @@ static void ApolloShowHiddenMenuToggle(id actionController) {
     UIViewController *feed = ApolloActionMenuOwnerForController(actionController);
     if (!subreddit || !feed) return;
 
-    BOOL show = !ApolloShowHiddenPostsEnabledForSubreddit(subreddit);
-    ApolloShowHiddenSetChoiceForSubreddit(subreddit, show, sShowHiddenPostsRememberPerSubreddit,
-                                          [NSUserDefaults standardUserDefaults]);
+    BOOL show = !ApolloShowHiddenListingEnabled(subreddit);
+    ApolloShowHiddenSetChoiceForSubreddit(subreddit, show, [NSUserDefaults standardUserDefaults]);
     ApolloLog(@"[ShowHidden] r/%@: hidden posts %@ from the ••• menu%@", subreddit, show ? @"shown" : @"hidden",
-              sShowHiddenPostsRememberPerSubreddit ? @" (saved)" : @"");
+              ApolloShowHiddenRemembersChoices() ? @" (saved)" : @"");
 
     SEL refresh = @selector(refreshControlActivatedWithSender:);
     if ([feed respondsToSelector:refresh]) {
@@ -96,12 +96,12 @@ static void ApolloShowHiddenMenuToggle(id actionController) {
     };
     spec.title = ^NSString *(id actionController, UITableViewCell *donor) {
         (void)donor;
-        return ApolloShowHiddenPostsEnabledForSubreddit(ApolloShowHiddenMenuSubreddit(actionController))
-            ? @"Hide Hidden Posts" : @"Show Hidden Posts";
+        return ApolloShowHiddenListingEnabled(ApolloShowHiddenMenuSubreddit(actionController))
+            ? @"Stop Showing Hidden Posts" : @"Show Hidden Posts";
     };
     spec.image = ^UIImage *(id actionController, UITableViewCell *donor) {
         (void)donor;
-        NSString *symbol = ApolloShowHiddenPostsEnabledForSubreddit(ApolloShowHiddenMenuSubreddit(actionController))
+        NSString *symbol = ApolloShowHiddenListingEnabled(ApolloShowHiddenMenuSubreddit(actionController))
             ? @"eye.slash" : @"eye";
         return ApolloActionMenuSymbolIcon(symbol) ?: [UIImage systemImageNamed:symbol];
     };

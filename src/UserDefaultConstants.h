@@ -57,6 +57,19 @@ static NSString *const UDKeyGroupUnlockFlagsStamp = @"ApolloRebornGroupUnlockFla
 // KSCrash handlers install once per process, so flipping this takes effect on
 // the next launch (the settings row says so).
 static NSString *const UDKeyCrashCaptureEnabled = @"CrashCaptureEnabled";
+// Reddit Tracking (src/ApolloRedditTracking.h, Settings > Apollo Reborn >
+// Privacy > Reddit Tracking). Both default OFF, which is the private choice.
+// ON sends this phone's vendor ID as `device_id` when Apollo asks Reddit for a
+// logged-out token (what Apollo always did); OFF sends Reddit's documented
+// opt-out value instead.
+static NSString *const UDKeySendRedditDeviceID = @"SendRedditDeviceID";
+// ON lets Reddit requests that sign in as an account keep using the app-wide
+// cookie jar (the old behaviour); OFF keeps Reddit's visitor cookies off them.
+static NSString *const UDKeyKeepRedditCookies = @"KeepRedditCookies";
+// The Safari user agent the screen's User Agent row wrote into UDKeyUserAgent
+// (NSString), kept so launch can rewrite it for a new iOS version. Absent when
+// Safari isn't the choice; ignored once UDKeyUserAgent holds anything else.
+static NSString *const UDKeyUserAgentSafariPreset = @"UserAgentSafariPreset";
 // Report IDs (NSArray<NSNumber>) the relaunch prompt has already been shown
 // for. A "Not Now" must never re-nag on every launch of a persistently
 // crashing build; the pending report stays reachable under Settings instead.
@@ -122,7 +135,7 @@ static NSString *const UDKeyConfirmFavoriteToggle = @"ConfirmFavoriteToggle";
 // Keep hidden posts in single-subreddit feeds (adds show=all to their
 // listings). Default OFF. See ApolloShowHiddenPostsHooks.xm.
 static NSString *const UDKeyShowHiddenPostsInSubreddits = @"ShowHiddenPostsInSubreddits";
-// Keep a subreddit's ••• Show/Hide Hidden Posts choice after the app quits.
+// Keep a subreddit's ••• Show Hidden Posts choice after the app quits.
 // Default OFF: a choice lasts until the app quits.
 static NSString *const UDKeyShowHiddenPostsRememberPerSubreddit = @"ShowHiddenPostsRememberPerSubreddit";
 // Saved ••• choices: lowercased subreddit name -> @YES/@NO. Reset Subreddit
@@ -704,15 +717,22 @@ static NSString *const UDKeyNSFWBlurOverride = @"NSFWBlurOverride";
 // Post filters (Reborn) — device-wide content filters layered onto Apollo's
 // native Filters & Blocks screen. Independent of Apollo's account-synced filter
 // prefs (filteredSubreddits / blockedUsers) and of the Tag Filters feature above.
+// Read and written only through ApolloPostFilterStore, which keeps entries the
+// way the user typed them and hands the feed a lowercased copy to match against.
 // Per-subreddit rules: dictionary keyed by lowercased subreddit name. Each value
 // is a dictionary with optional keys:
-//   "keywords" -> NSArray<NSString *>  (lowercased; hide posts whose title/link contains any)
-//   "flairs"   -> NSArray<NSString *>  (lowercased; hide posts whose flair label equals any)
+//   "name"     -> NSString             (the subreddit as typed, when it has capitals)
+//   "keywords" -> NSArray<NSString *>  (hide posts whose title/link contains any)
+//   "flairs"   -> NSArray<NSString *>  (hide posts whose flair label equals any)
 static NSString *const UDKeyPostFilterSubreddits = @"PostFilterSubreddits";
-// Subreddit-name substrings: NSArray<NSString *> (lowercased). Hide any subreddit
-// whose name CONTAINS one of these substrings — both posts in feeds and the
-// subreddit's own search suggestions (e.g. "circlejerk" hides r/carscirclejerk).
+// Subreddit-name words: NSArray<NSString *>. Hide any subreddit whose name
+// CONTAINS one of these — both posts in feeds and the subreddit's own search
+// suggestions (e.g. "circlejerk" hides r/carscirclejerk).
 static NSString *const UDKeyPostFilterNameSubstrings = @"PostFilterNameSubstrings";
+// Filters & Blocks: show Apollo's own three lists (keywords, filtered
+// subreddits, blocked users) A-Z instead of in Apollo's order. Display only;
+// nothing is reordered in storage. Default YES. Our own lists are always A-Z.
+static NSString *const UDKeyFilterListsSortAlphabetically = @"FilterListsSortAlphabetically";
 
 // Web JSON spike (see ApolloWebJSON.m). Master switch for re-pointing
 // whitelisted listing reads at cookie-authenticated www.reddit.com JSON.
@@ -750,11 +770,23 @@ static NSString *const UDKeyReduceRateLimitingOffered = @"ReduceRateLimitingOffe
 // from Reddit's own answers, kept so the red banner can say why before the
 // first one arrives. Not user-facing.
 static NSString *const UDKeyAccountSuspensions = @"AccountSuspensions";
+// What is remembered about each suspended account's red banner
+// (ApolloAccountSuspension.m): lowercased username -> when it last went up and
+// what was chosen from its menu (Remind Me in a Week, Don't Remind Me Again).
+// Kept so a fresh launch doesn't show the same banner again. Not user-facing.
+static NSString *const UDKeyAccountSuspensionReminders = @"AccountSuspensionReminders";
+// Suspension Banner (Accounts & API Keys): the red banner that says Reddit has
+// suspended the account in use (ApolloSuspensionBanner.m). Default YES.
+static NSString *const UDKeySuspensionBannerEnabled = @"SuspensionBannerEnabled";
 // Use Route Updates (ApolloWebJSONRouteUpdates.m). While API-Key-Free Mode is
 // on, fetch keyless-routes.json from the repository so maintainers can change
 // which reddit.com routes blocked API-key-free reads take without a release.
 // Off uses only the routes built into the tweak. Default YES.
 static NSString *const UDKeyKeylessRouteUpdates = @"KeylessRouteUpdates";
+// Use GraphQL (Beta), under Accounts & API Keys → Routes: Houston answers
+// API-key-free accounts' /api/info.json lookups from Reddit's GraphQL API,
+// falling back to the usual route (ApolloHouston.h). Default NO.
+static NSString *const UDKeyHoustonEnabled = @"HoustonEnabled";
 // Reddit's modern web Chat, for API-key and API-key-free accounts alike. Off
 // means Apollo's own Direct Chat, which needs Reddit API credentials.
 static NSString *const UDKeyUseModernRedditChat = @"UseModernRedditChat";
