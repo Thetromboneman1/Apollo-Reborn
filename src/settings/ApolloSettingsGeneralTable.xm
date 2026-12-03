@@ -347,7 +347,7 @@ static NSIndexPath *ApolloGTNativeToDisplay(ApolloGTMapState *map, NSIndexPath *
         [_tableView deselectRowAtIndexPath:displayPath animated:YES];
         return;
     }
-    ApolloGTZeroReturn(inv);   // willSelect -> nil (the switch is the control), etc.
+    ApolloNativeTableZeroReturn(inv);   // willSelect -> nil (the switch is the control), etc.
 }
 
 - (void)forwardAppendMode:(NSInvocation *)inv vc:(UIViewController *)vc {
@@ -728,7 +728,7 @@ static void ApolloGTScanAndInstallAppended(UIViewController *vc, ApolloNativeSet
         if (configuration.screen == screen) { hasConfigurations = YES; break; }
     }
     if (!appended && !hasConfigurations) return;
-    UITableView *tv = ApolloGTFindTable(vc);
+    UITableView *tv = ApolloNativeTableFind(vc);
     if (!tv) {
         ApolloLog(@"[GeneralTable] %s: no table view found; leaving the screen native", screenTag);
         return;

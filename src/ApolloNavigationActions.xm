@@ -1803,7 +1803,6 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     BOOL retargetAnimation = NO;
     NSMutableArray *strips = [NSMutableArray array];
     ApolloNavigationActionsControllerBox *controllerBox = objc_getAssociatedObject(self.item, &kActionsControllerKey);
-    NSString *controllerClass = NSStringFromClass(controllerBox.controller.class);
     CGFloat moderatorSlotWidth = ApolloActionsModeratorSlotWidth(controllerBox.controller);
     for (UIBarButtonItem *item in items) {
         // Legacy Done buttons become filled/prominent on Liquid Glass.

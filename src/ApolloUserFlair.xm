@@ -762,8 +762,85 @@ static const NSTimeInterval kApolloUserFlairWebEmojiTimeout = 20.0;
 // A catalog response is ~380 KB (measured with 39 emojis); refuse anything absurd.
 static const NSUInteger kApolloUserFlairWebEmojiMaxBytes = 4 * 1024 * 1024;
 
-static NSString *ApolloUserFlairHTMLAttribute(NSString *tag, NSString *name);
-static NSString *ApolloUserFlairDecodeHTML(NSString *html);
+// HTML helpers for the emoji page (shared with upstream's old-Reddit flair bridge).
+static NSString *ApolloUserFlairHTMLAttribute(NSString *tag, NSString *name) {
+    if (tag.length == 0 || name.length == 0) return nil;
+    NSString *escaped = [NSRegularExpression escapedPatternForString:name];
+    NSString *pattern = [NSString stringWithFormat:@"\\b%@\\s*=\\s*([\"'])(.*?)\\1", escaped];
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern
+        options:NSRegularExpressionCaseInsensitive error:NULL];
+    NSTextCheckingResult *match = [re firstMatchInString:tag options:0 range:NSMakeRange(0, tag.length)];
+    if (!match || match.numberOfRanges < 3) return nil;
+    return [tag substringWithRange:[match rangeAtIndex:2]];
+}
+
+static NSString *ApolloUserFlairDecodeHTML(NSString *html) {
+    if (html.length == 0) return @"";
+
+    // This parser runs on the flair fetch's background queue. Foundation's HTML
+    // attributed-string importer is WebKit-backed and main-thread-only, so keep
+    // the old-Reddit attribute decoding small, deterministic, and thread-safe.
+    static NSRegularExpression *entityRegex;
+    static NSDictionary<NSString *, NSString *> *namedEntities;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        entityRegex = [NSRegularExpression regularExpressionWithPattern:
+            @"&(#(?:x[0-9a-f]+|[0-9]+)|amp|lt|gt|quot|apos);"
+            options:NSRegularExpressionCaseInsensitive error:NULL];
+        namedEntities = @{
+            @"amp": @"&",
+            @"lt": @"<",
+            @"gt": @">",
+            @"quot": @"\"",
+            @"apos": @"'",
+        };
+    });
+
+    NSArray<NSTextCheckingResult *> *matches = [entityRegex matchesInString:html options:0
+        range:NSMakeRange(0, html.length)];
+    if (matches.count == 0) return html;
+
+    NSMutableString *decoded = [NSMutableString stringWithCapacity:html.length];
+    NSUInteger cursor = 0;
+    for (NSTextCheckingResult *match in matches) {
+        if (match.numberOfRanges < 2 || match.range.location < cursor) continue;
+        [decoded appendString:[html substringWithRange:NSMakeRange(cursor, match.range.location - cursor)]];
+
+        NSString *token = [html substringWithRange:[match rangeAtIndex:1]];
+        NSString *replacement = namedEntities[token.lowercaseString];
+        if ([token hasPrefix:@"#"] && token.length > 1) {
+            BOOL hexadecimal = token.length > 2 &&
+                ([[token substringWithRange:NSMakeRange(1, 1)] caseInsensitiveCompare:@"x"] == NSOrderedSame);
+            NSString *digits = [token substringFromIndex:hexadecimal ? 2 : 1];
+            unsigned long long scalar = 0;
+            if (hexadecimal) {
+                NSScanner *scanner = [NSScanner scannerWithString:digits];
+                [scanner scanHexLongLong:&scalar];
+            } else {
+                scalar = strtoull(digits.UTF8String, NULL, 10);
+            }
+
+            if (scalar > 0 && scalar <= 0x10FFFF && !(scalar >= 0xD800 && scalar <= 0xDFFF)) {
+                if (scalar <= 0xFFFF) {
+                    unichar character = (unichar)scalar;
+                    replacement = [NSString stringWithCharacters:&character length:1];
+                } else {
+                    scalar -= 0x10000;
+                    unichar characters[2] = {
+                        (unichar)(0xD800 + (scalar >> 10)),
+                        (unichar)(0xDC00 + (scalar & 0x3FF)),
+                    };
+                    replacement = [NSString stringWithCharacters:characters length:2];
+                }
+            }
+        }
+
+        [decoded appendString:replacement ?: [html substringWithRange:match.range]];
+        cursor = NSMaxRange(match.range);
+    }
+    if (cursor < html.length) [decoded appendString:[html substringFromIndex:cursor]];
+    return decoded;
+}
 
 // Returns the emoji items in a USER_FLAIR emoji response, or nil when the HTML is
 // not one (no items and no <emoji-typeahead>: a login page or a bot challenge,
