@@ -239,6 +239,7 @@ NSInteger sReduceRateLimitingPauseAt = 70;
 BOOL sRateLimitWarnings = NO;
 BOOL sRateLimitMeter = NO;
 BOOL sKeylessRouteUpdates = YES;
+BOOL sHoustonEnabled = NO;
 BOOL sPollsFeatureEnabled = NO;
 NSInteger sPollOptionAlignment = ApolloPollOptionAlignmentCenter;
 NSString *sWebSessionCookieHeader = nil;
