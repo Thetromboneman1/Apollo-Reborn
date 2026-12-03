@@ -112,6 +112,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloShowHiddenPosts.m \
     $(SRC_DIR)/ApolloShowHiddenPostsHooks.xm \
     $(SRC_DIR)/ApolloGatedSubreddit.m \
+    $(SRC_DIR)/ApolloShowHiddenPostsSettings.xm \
     $(SRC_DIR)/ApolloEmptyFeedNextPage.xm \
     $(SRC_DIR)/ApolloPasscodeLockPrompt.xm \
     $(SRC_DIR)/ApolloWebTextDecoding.m \
@@ -254,6 +255,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloCommentNavigationModel.m \
     $(SRC_DIR)/ApolloCommentNavigator.xm \
     $(SRC_DIR)/ApolloCommentNavigatorUI.xm \
+    $(SRC_DIR)/settings/ApolloNativeTableProxy.m \
     $(SRC_DIR)/settings/ApolloSettingsGeneralTable.xm \
     $(SRC_DIR)/settings/ApolloSettingsNativeInjections.xm \
     $(SRC_DIR)/ApolloPerPostCommentSort.xm \
