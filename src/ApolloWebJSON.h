@@ -122,11 +122,11 @@ NSArray *ApolloWebJSONRescueFlairList(NSHTTPURLResponse *response);
 // web-session account's, not Apollo's own OAuth credential.
 BOOL ApolloWebJSONRequestIsInternal(NSURL *url);
 
-// A token_v2-derived OAuth bearer for `username` (or the active web-session
-// account when nil/empty), minting a fresh token when the stored one is stale.
-// The mint is for the MOBILE web client, which oauth.reddit.com answers with
-// its block page where it takes token_v2, so nothing in the tweak calls this
-// any more: ApolloWebJSONDesktopWebBearer below is its replacement.
+// The website client's OAuth bearer for `username` (or the active web-session
+// account when nil/empty): the session's token_v2 while it's fresh and not
+// refused, else one minted for the same client (ApolloRedditTokenClientWeb),
+// which oauth.reddit.com takes where it answers the Android app client's with
+// its block page.
 // Returns nil when the account has no stored web session — i.e. for API-key
 // accounts, which authenticate with Apollo's own bearer instead. Synchronous,
 // bounded by short timeouts — background queues only. Callers must mark their
@@ -134,10 +134,11 @@ BOOL ApolloWebJSONRequestIsInternal(NSURL *url);
 NSString *ApolloWebJSONKeylessOAuthBearer(NSString *username);
 
 // Fetch-outcome feedback for ApolloWebJSONKeylessOAuthBearer callers: report a
-// 401/403 so a minted bearer proven dead (an anonymous token from a signed-out
-// session) is dropped and its account backs off instead of re-minting a doomed
-// token every attempt. No-op for a token_v2 bearer, or for a bearer that's
-// already been replaced. nil/empty `username` means the active account.
+// bearer Reddit refused (a 401, or its 403 block page; a 403 with a JSON body
+// is an answer about the thing asked for, not about the bearer). A minted one
+// is dropped, so the next call mints another; a token_v2 is no longer offered.
+// No-op for a bearer that's already been replaced. nil/empty `username` means
+// the active account.
 void ApolloWebJSONInvalidateOAuthBearerForAccount(NSString *username, NSString *bearer);
 
 // YES for the moderator endpoints Reddit serves to OAuth bearers only (a
@@ -154,8 +155,8 @@ BOOL ApolloWebJSONPathNeedsWebBearer(NSString *path);
 NSString *ApolloWebJSONWebSessionUsernameForBearer(NSString *bearer);
 
 // The account's web bearer if one is on hand without a network round trip
-// (fresh token_v2, or one minted for the same desktop web client and still
-// cached: what ApolloWebJSONDesktopWebBearer returns, without its mint), else
+// (fresh token_v2, or one minted for the same website client and still
+// cached: what ApolloWebJSONKeylessOAuthBearer returns, without its mint), else
 // nil — also nil for a minute after oauth.reddit.com refused it with a 401.
 NSString *ApolloWebJSONReadyWebBearer(NSString *username);
 
@@ -168,17 +169,6 @@ NSString *ApolloWebJSONReadyRouteBearer(NSString *username);
 // the background, while an entry in effect lists a bearer route and none is on
 // hand. Returns at once; any thread.
 void ApolloWebJSONPrepareRouteBearer(NSString *username);
-
-// The bearer for the GraphQL route (ApolloWebJSONRouteGraphQL): the desktop web
-// client's token, which is what the website itself reads with. The session's
-// token_v2 while it's fresh, else one minted for that client from the session
-// cookie. nil without a web session or when the mint fails. Synchronous,
-// bounded by the mint's timeout: background queues only.
-NSString *ApolloWebJSONDesktopWebBearer(NSString *username);
-
-// Report a bearer from ApolloWebJSONDesktopWebBearer that gql-fed.reddit.com
-// refused (401/403), so the next call returns another one.
-void ApolloWebJSONInvalidateDesktopWebBearer(NSString *username, NSString *bearer);
 
 // YES when a web-session account has no web bearer on hand and a mint is worth
 // trying now (none held off, no recent mint failure). The RedditKit request
