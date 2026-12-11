@@ -30,6 +30,9 @@ extern NSString *sImgurClientId;
 extern NSString *sImageChestAPIToken;
 extern NSString *sRedirectURI;
 extern NSString *sUserAgent;
+// Reddit Tracking (ApolloRedditTracking.h). Both default NO.
+extern BOOL sSendRedditDeviceID;
+extern BOOL sKeepRedditCookies;
 extern NSString *sRandomSubredditsSource;
 extern NSString *sRandNsfwSubredditsSource;
 extern NSString *sTrendingSubredditsSource;
@@ -453,10 +456,6 @@ extern BOOL sPerAccountFavoritesEnabled;
 extern BOOL sSortFavoritesAlphabetically;
 // Opt-in confirm sheet before the Subreddits-list star mutates favorites.
 extern BOOL sConfirmFavoriteToggle;
-// Hidden posts stay in single-subreddit feeds (UDKeyShowHiddenPostsInSubreddits).
-extern BOOL sShowHiddenPostsInSubreddits;
-// ••• choices are saved per subreddit (UDKeyShowHiddenPostsRememberPerSubreddit).
-extern BOOL sShowHiddenPostsRememberPerSubreddit;
 // Hide the description subtitles under the subreddit list's built-in feed rows
 // (see UDKeyHideSubredditListDescriptions). Independent of the enhancements master.
 extern BOOL sHideSubredditListDescriptions;
@@ -718,9 +717,17 @@ extern NSInteger sReduceRateLimitingPauseAt;
 // floating gauge (ApolloRateLimitMeter.h). Both default NO.
 extern BOOL sRateLimitWarnings;
 extern BOOL sRateLimitMeter;
+// Suspension Banner (UDKeySuspensionBannerEnabled): the red banner that says
+// Reddit has suspended the account in use (ApolloSuspensionBanner.h).
+// Default YES.
+extern BOOL sSuspensionBannerEnabled;
 // Use Route Updates (UDKeyKeylessRouteUpdates): keyless-routes.json may adjust
 // the API-Key-Free route table (ApolloWebJSONRouteUpdates.h). Default YES.
 extern BOOL sKeylessRouteUpdates;
+// Use GraphQL (UDKeyHoustonEnabled): Houston may answer API-key-free reads
+// (ApolloHouston.h). Read for every request, so a change applies to the next
+// one. Default NO.
+extern BOOL sHoustonEnabled;
 // Native Polls (ApolloPollVoting.xm / ApolloPollCompose.xm): master gate for
 // the experimental poll voting + creation feature. Default NO. Cached here (not
 // re-read from NSUserDefaults per call) because the poll node's layoutSubviews
@@ -800,11 +807,15 @@ extern NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides;
 extern BOOL sAllPlusNSFWEnabled;   // master toggle (default NO)
 extern double sAllPlusNSFWBoost;   // user boost added to candidate hot-rank ([0,2], default 0)
 
-// Post filters (Reborn) feature — see UserDefaultConstants.h.
+// Post filters (Reborn) feature — see UserDefaultConstants.h. These are the
+// MATCH forms the feed reads (everything lowercased); ApolloPostFilterStore owns
+// them and keeps the as-typed forms the settings screens show.
 // Lowercased subreddit -> @{ @"keywords": NSArray<NSString*>, @"flairs": NSArray<NSString*> }.
 extern NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits;
 // Lowercased subreddit-name substrings (hide any subreddit whose name contains one).
 extern NSArray<NSString *> *sPostFilterNameSubstrings;
+// Filters & Blocks shows Apollo's own lists A-Z (UDKeyFilterListsSortAlphabetically).
+extern BOOL sFilterListsSortAlphabetically;
 
 #pragma mark - Cross-module predicates
 

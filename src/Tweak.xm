@@ -41,12 +41,14 @@
 #import "Version.h"
 #import "UserDefaultConstants.h"
 #import "ApolloPostFilterStore.h"
+#import "ApolloShowHiddenPosts.h"
 #import "Defaults.h"
 #import "ApolloMarkdownToolbarGif.h"
 #import "ApolloWebAuthViewController.h"
 #import "settings/ApolloSettingsRouter.h"
 #import "ApolloToast.h"
 #import "ApolloWebJSON.h"
+#import "ApolloHouston.h"
 #import "ApolloWebJSONRoutes.h"
 #import "ApolloWebSessionStore.h"
 #import "ApolloReduceRateLimiting.h"
@@ -55,9 +57,11 @@
 #import "ApolloMessageDraftStore.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloRecommendedSettingsMigration.h"
+#import "ApolloRedditTracking.h"
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloSubredditInfoCache.h"
+#import "ApolloNativeSubredditIcons.h"
 #import "ApolloAICloudBridge.h"
 #import "ApolloICloudReadState.h"
 #import "ApolloRateLimitMeter.h"
@@ -2104,11 +2108,33 @@ static ASWebAuthenticationSession *sReopenedRedditWebAuthSession = nil;
 static __weak SFSafariViewController *sRelayedSafariSignInPage = nil;
 static NSString *sRelayedSafariSignInRedirectURI = nil;
 
-// Apollo's own presentationContextProvider is set before start is called and
-// returns the correct window.
+// Whether a sign-in sheet or alert can be presented from `window`: it needs a
+// root view controller to present from, and the window has to be on screen.
+static BOOL ApolloWebAuthWindowCanPresent(UIWindow *window) {
+    return window != nil && !window.hidden && window.rootViewController != nil;
+}
+
+// The window the tweak's own sign-in UI is presented from. Apollo's
+// presentationContextProvider is set before start is called and is asked first.
+// It answers with a brand-new UIWindow (hidden, no root view controller) when
+// the screen that started the sign-in is not on a window, which is what
+// ApolloStartAPIKeySignIn produces when the Setup Assistant drives the Profile
+// tab. Presenting from that window's nil root is a silent no-op: no sheet, no
+// error. So an anchor that cannot present is replaced by the key window, then
+// by any window that can.
 static UIWindow *ApolloWebAuthPresentationWindow(ASWebAuthenticationSession *session) {
-    UIWindow *window = [[session presentationContextProvider] presentationAnchorForWebAuthenticationSession:session];
-    return window ?: (ApolloKeyWindow() ?: ApolloAllWindows().firstObject);
+    UIWindow *anchor = [[session presentationContextProvider] presentationAnchorForWebAuthenticationSession:session];
+    if (ApolloWebAuthWindowCanPresent(anchor)) return anchor;
+
+    ApolloLog(@"[WebAuth] provider anchor cannot present (hidden=%d root=%@); looking for a visible window",
+              anchor ? anchor.hidden : -1, anchor.rootViewController);
+    UIWindow *key = ApolloKeyWindow();
+    if (ApolloWebAuthWindowCanPresent(key)) return key;
+    for (UIWindow *candidate in ApolloAllWindows()) {
+        if (ApolloWebAuthWindowCanPresent(candidate)) return candidate;
+    }
+    ApolloLog(@"[WebAuth] no window can present the sign-in UI");
+    return nil;
 }
 
 // The redirect URI the WKWebView sheet intercepts. Prefer the full redirect_uri
@@ -3684,6 +3710,22 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
         return;
     }
 
+    // Reddit Tracking (ApolloRedditTracking.h): a Reddit request that carries an
+    // account's token must not also send, or store, the visitor cookies Reddit
+    // set on other requests, or the same cookie ends up on two accounts' calls.
+    // RedditKit's own requests already have cookie handling off, so this only
+    // changes the requests sent around it on a default session (nil = send as
+    // is). Upload tasks are left alone: swapping their request drops the body
+    // attached to the task (see the Imgur branch below).
+    if (![(id)self isKindOfClass:[NSURLSessionUploadTask class]]) {
+        NSURLRequest *cookieFreeRequest = ApolloRedditTrackingRequestWithoutSharedCookies(request);
+        if (cookieFreeRequest) {
+            [self setValue:cookieFreeRequest forKey:@"_originalRequest"];
+            [self setValue:cookieFreeRequest forKey:@"_currentRequest"];
+            request = cookieFreeRequest;
+        }
+    }
+
     // Redirect RapidAPI-proxied Imgur requests to direct Imgur API.
     // This handles upload tasks (where body data is attached to the task, not the request)
     // as well as any other Imgur requests not caught by NSURLSession data task hooks.
@@ -3725,6 +3767,19 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
         // (stamping the app UA here made Reddit render device=mobile, which
         // drops the server-side markup the scrapers parse) — leave them alone.
         if (ApolloWebJSONURLIsProbe(requestURL)) {
+            %orig;
+            return;
+        }
+
+        // Houston trial (ApolloHouston.h): an API-Key-Free account's read
+        // that Houston has an endpoint for goes out without the rewrite, for
+        // ApolloHoustonProtocol, which answers it from the GraphQL API or
+        // sends it again through the rewrite below. nil when Houston isn't
+        // built in or doesn't take it. (It also notes writes: see the header.)
+        NSURLRequest *houstonRequest = ApolloHoustonClaimRequest(request);
+        if (houstonRequest) {
+            [self setValue:houstonRequest forKey:@"_originalRequest"];
+            [self setValue:houstonRequest forKey:@"_currentRequest"];
             %orig;
             return;
         }
@@ -3780,6 +3835,13 @@ NSString *ApolloRandomPickExcluding(BOOL nsfw, NSString *excluded) {
 #if APOLLO_SIM_BUILD
         ApolloWebJSONSimBlockOAuthRead(mutableRequest);
 #endif
+
+        // Reddit Tracking again, on the request as it will be sent. The rule
+        // near the top of this hook only acts on a request that already
+        // carries a token, and the Recently Read reroute above adds one after
+        // it has looked. Does nothing when that rule already handled the
+        // request, or when Keep Reddit Cookies is on.
+        ApolloRedditTrackingWithholdSharedCookies(mutableRequest);
 
         [self setValue:mutableRequest forKey:@"_originalRequest"];
         [self setValue:mutableRequest forKey:@"_currentRequest"];
@@ -4337,7 +4399,15 @@ static BOOL ApolloDefaultsKeyChangesNativeFavorites(NSString *key) {
 %hook NSUserDefaults
 
 - (void)setObject:(id)value forKey:(NSString *)key {
-    %orig;
+    // Apollo's subreddit icon tracker saves only this launch's icons over the
+    // stored ones; keep the rest (see ApolloNativeSubredditIcons.h).
+    id saveValue = ApolloNativeSubredditIconValueForSave(self, value, key);
+    if (saveValue != value) {
+        ApolloLog(@"[SubredditIcons] tracker saved %lu icons; kept the saved ones it dropped (%lu in all)",
+                  (unsigned long)ApolloNativeSubredditIconNames(value).count,
+                  (unsigned long)ApolloNativeSubredditIconNames(saveValue).count);
+    }
+    %orig(saveValue, key);
     if (ApolloDefaultsKeyChangesActiveAccount(key)) {
         ApolloInvalidateActiveAccountUsernameCache();
     }
@@ -4458,6 +4528,8 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
+                                    UDKeySendRedditDeviceID: @NO,
+                                    UDKeyKeepRedditCookies: @NO,
                                     UDKeyTrendingSubredditsLimit: @"5",
                                     UDKeyRecentlyVisitedSubredditsLimit: @"5",
                                     UDKeySearchTabSectionOrder: @[@"trending", @"random", @"recent"],
@@ -4624,14 +4696,17 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyTagFilterSubredditOverrides: @{},
                                     UDKeyPostFilterSubreddits: @{},
                                     UDKeyPostFilterNameSubstrings: @[],
+                                    UDKeyFilterListsSortAlphabetically: @YES,
                                     UDKeyImgurAlbumFallbackProxies: @YES,
                                     UDKeyAutomaticUpdateChecks: @YES,
                                     UDKeyWebJSONEnabled: @NO,
+                                    UDKeySuspensionBannerEnabled: @YES,
                                     UDKeyReduceRateLimiting: @NO,
                                     UDKeyReduceRateLimitingPauseAt: @70,
                                     UDKeyRateLimitWarnings: @NO,
                                     UDKeyRateLimitMeter: @NO,
                                     UDKeyKeylessRouteUpdates: @YES,
+                                    UDKeyHoustonEnabled: @NO,
                                     UDKeyReduceRateLimitingOffered: @NO,
                                     UDKeyAllPlusNSFWEnabled: @NO,
                                     UDKeyAllPlusNSFWBoost: @0.0,
@@ -4660,6 +4735,16 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sImageChestAPIToken = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyImageChestAPIToken] ?: @"" copy];
     sRedirectURI = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyRedirectURI] ?: @"" copy];
     sUserAgent = (NSString *)[[[NSUserDefaults standardUserDefaults] objectForKey:UDKeyUserAgent] ?: @"" copy];
+    // A Safari user agent picked under Reddit Tracking names the iOS version;
+    // this rewrites it when that has changed since (one defaults read when
+    // Safari isn't the choice).
+    ApolloRedditTrackingRefreshSafariUserAgent();
+    sSendRedditDeviceID = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySendRedditDeviceID];
+    sKeepRedditCookies = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeepRedditCookies];
+    // Drops the Reddit cookies an earlier launch left in the app-wide jar,
+    // unless the setting keeps them or an account has a web sign-in stored.
+    // Off the main thread; see the header.
+    ApolloRedditTrackingForgetStoredCookies();
     sBlockAnnouncements = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyBlockAnnouncements];
     sShowDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowDeletedComments];
     sTapToRevealDeletedComments = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyTapToRevealDeletedComments];
@@ -4895,6 +4980,13 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
         storedTabBarHideStyle > ApolloTabBarHideStyleMinimize) {
         storedTabBarHideStyle = ApolloTabBarHideStyleLeft;
     }
+    // Liquid Glass iPad has no Left or Right (see ApolloTabBarHideStyle.xm); a
+    // backup from an iPhone can still carry one, so it minimizes there instead.
+    // Standard keeps its stored style, since it offers no Hide Style.
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && IsLiquidGlass() &&
+        storedTabBarHideStyle < ApolloTabBarHideStyleFade) {
+        storedTabBarHideStyle = ApolloTabBarHideStyleMinimize;
+    }
     sTabBarHideStyle = (ApolloTabBarHideStyle)storedTabBarHideStyle;
     sKeepSearchBarInPlace = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeepSearchBarInPlace];
     // Inspect persisted keys, not the registered On default: old backups may
@@ -4984,8 +5076,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sPerAccountFavoritesEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPerAccountFavoritesEnabled];
     sSortFavoritesAlphabetically = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySortFavoritesAlphabetically];
     sConfirmFavoriteToggle = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyConfirmFavoriteToggle];
-    sShowHiddenPostsInSubreddits = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsInSubreddits];
-    sShowHiddenPostsRememberPerSubreddit = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsRememberPerSubreddit];
+    ApolloShowHiddenSetShowsInSubreddits([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsInSubreddits]);
+    ApolloShowHiddenSetRemembersChoices([[NSUserDefaults standardUserDefaults] boolForKey:UDKeyShowHiddenPostsRememberPerSubreddit],
+                                        [NSUserDefaults standardUserDefaults]);
     sHideSubredditListDescriptions = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideSubredditListDescriptions];
     sHideMultiredditDescriptions = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideMultiredditDescriptions];
     sEnableFlairColors = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyEnableFlairColors];
@@ -5065,6 +5158,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     // installed below — in the simulator the keychain is virtualized by those
     // hooks, so reading before they're in place returns nothing.
     sWebJSONEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyWebJSONEnabled];
+    sSuspensionBannerEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeySuspensionBannerEnabled];
     sReduceRateLimiting = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyReduceRateLimiting];
     sReduceRateLimitingPauseAt = ApolloReduceRateLimitingClampPauseAt(
         [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyReduceRateLimitingPauseAt]);
@@ -5074,6 +5168,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     // answers report (ApolloRateLimitMeter.h). Both are off unless switched on.
     ApolloRateLimitMeterInstall();
     sKeylessRouteUpdates = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyKeylessRouteUpdates];
+    sHoustonEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHoustonEnabled];
     sPollsFeatureEnabled = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyPollsEnabled];
     sPollOptionAlignment = [[NSUserDefaults standardUserDefaults] integerForKey:UDKeyPollOptionAlignment];
     if (sPollOptionAlignment != ApolloPollOptionAlignmentCenter && sPollOptionAlignment != ApolloPollOptionAlignmentLeft) {
@@ -5185,54 +5280,11 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
         sTagFilterSubredditOverrides = [clean copy];
     }
 
-    // Post filters (Reborn) hydration — defensive isKindOfClass-guarded rebuild
-    // (defaults can carry user-imported / backup-restored junk). Normalize keys and
-    // terms through ApolloPostFilterStore — the SAME single source of truth the
-    // write side uses — so runtime lookups match even for externally-edited plists
-    // (sub keys get the r/ strip; flairs get emoji-strip + whitespace-collapse).
-    // Keep sub keys even when their rule lists are empty (an added but unconfigured
-    // subreddit stays in the list until explicitly removed).
-    {
-        id raw = [[NSUserDefaults standardUserDefaults] objectForKey:UDKeyPostFilterSubreddits];
-        NSMutableDictionary<NSString *, NSDictionary *> *clean = [NSMutableDictionary dictionary];
-        if ([raw isKindOfClass:[NSDictionary class]]) {
-            for (id key in (NSDictionary *)raw) {
-                if (![key isKindOfClass:[NSString class]]) continue;
-                NSString *sub = [ApolloPostFilterStore normalizeSubreddit:(NSString *)key];
-                if (sub.length == 0) continue;
-                id v = ((NSDictionary *)raw)[key];
-                if (![v isKindOfClass:[NSDictionary class]]) continue;
-                NSMutableDictionary *rules = [NSMutableDictionary dictionary];
-                for (NSString *field in @[@"keywords", @"flairs"]) {
-                    id arr = ((NSDictionary *)v)[field];
-                    if (![arr isKindOfClass:[NSArray class]]) continue;
-                    BOOL isFlairs = [field isEqualToString:@"flairs"];
-                    NSMutableArray<NSString *> *terms = [NSMutableArray array];
-                    for (id t in (NSArray *)arr) {
-                        if (![t isKindOfClass:[NSString class]]) continue;
-                        NSString *s = isFlairs ? [ApolloPostFilterStore normalizeFlair:(NSString *)t]
-                                               : [ApolloPostFilterStore normalizeTerm:(NSString *)t];
-                        if (s.length > 0 && ![terms containsObject:s]) [terms addObject:s];
-                    }
-                    if (terms.count > 0) rules[field] = [terms copy];
-                }
-                clean[sub] = [rules copy];
-            }
-        }
-        sPostFilterSubreddits = [clean copy];
-    }
-    {
-        id raw = [[NSUserDefaults standardUserDefaults] objectForKey:UDKeyPostFilterNameSubstrings];
-        NSMutableArray<NSString *> *clean = [NSMutableArray array];
-        if ([raw isKindOfClass:[NSArray class]]) {
-            for (id v in (NSArray *)raw) {
-                if (![v isKindOfClass:[NSString class]]) continue;
-                NSString *s = [ApolloPostFilterStore normalizeTerm:(NSString *)v];
-                if (s.length > 0 && ![clean containsObject:s]) [clean addObject:s];
-            }
-        }
-        sPostFilterNameSubstrings = [clean copy];
-    }
+    // Post filters (Reborn): the store cleans what NSUserDefaults holds (it can
+    // carry hand-edited or restored values) and builds both the form the settings
+    // screens show and the lowercased one the feed matches against.
+    [ApolloPostFilterStore loadFromDefaults];
+    sFilterListsSortAlphabetically = [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyFilterListsSortAlphabetically];
 
     // Trim ReadPostIDs if over configured max
     if (sReadPostMaxCount > 0) {

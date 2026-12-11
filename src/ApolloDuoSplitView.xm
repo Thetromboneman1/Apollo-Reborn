@@ -370,8 +370,12 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 @property(nonatomic, copy) NSArray *overviewAlignmentGeometry;
 - (void)scheduleOverviewAlignment;
 @property(nonatomic, strong) NSLayoutConstraint *contentTopConstraint;
-@property(nonatomic, strong) UIButton *accountsButton;
-@property(nonatomic, strong) UIButton *moreButton;
+// The overview's trailing actions. They sit on the secondary column's own
+// navigation bar so UIKit places them in its vertical rail, below the status
+// column and anything the Dynamic Island adds to it.
+@property(nonatomic, strong) UIBarButtonItem *accountsItem;
+@property(nonatomic, strong) UIBarButtonItem *moreItem;
+- (NSArray<UIBarButtonItem *> *)accountActionItems;
 @property(nonatomic, strong) UINavigationBar *sidebarNavigationBar;
 @property(nonatomic, strong) UIButton *profileBackButton;
 // Landscape: the leading column of feed shortcuts beside feed pages.
@@ -402,6 +406,7 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 @property(nonatomic, weak) UIViewController *feedTransitionThread;
 - (BOOL)usesFeedRail;
 - (BOOL)showsFeedRail;
+- (void)layoutFeedBackdrop:(BOOL)rail;
 - (void)toggleList;
 @end
 static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
@@ -596,8 +601,6 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
         self.accountHeaderClip.clipsToBounds = YES;
         [self.accountHeaderClip addSubview:self.accountHeader];
         [self.view addSubview:self.accountHeaderClip];
-        if (self.accountsButton) [self.view addSubview:self.accountsButton];
-        [self.view addSubview:self.moreButton];
         [self.view addSubview:self.sidebarNavigationBar];
         if (self.profileBackButton) [self.view addSubview:self.profileBackButton];
     }
@@ -613,12 +616,10 @@ static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
     ApolloDuoSetButtonForeground(self.listButton, nil);
     ApolloDuoSetButtonForeground(self.feedLayoutButton, nil);
     ApolloDuoSetButtonForeground(self.profileBackButton, UIColor.labelColor);
-    ApolloDuoSetButtonForeground(self.accountsButton, UIColor.labelColor);
-    ApolloDuoSetButtonForeground(self.moreButton, UIColor.labelColor);
-    UIButton *buttons[] = { self.listButton, self.splitButton, self.feedLayoutButton,
-                            self.profileBackButton, self.accountsButton, self.moreButton };
+    UIButton *buttons[] = { self.listButton, self.splitButton, self.feedLayoutButton, self.profileBackButton };
     for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) ApolloNavigationActionsAccentControl(buttons[i]);
     for (UIBarButtonItem *item in self.listNavigationBar.topItem.leftBarButtonItems) ApolloNavigationActionsAccentItem(item);
+    for (UIBarButtonItem *item in self.accountActionItems) ApolloNavigationActionsAccentItem(item);
     UIBarButtonItem *sidebar = self.sidebarNavigationBar.topItem.rightBarButtonItem;
     UIColor *accent = ApolloNavigationButtonAccentColor();
     if (sidebar && sidebar.tintColor != accent) sidebar.tintColor = accent;
@@ -829,6 +830,12 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
 }
 - (void)toggleList { [self setListVisible:!self.listVisible animated:YES]; }
 - (void)dismissList { [self setListVisible:NO animated:YES]; }
+// In rightBarButtonItems order: the vertical rail puts the first item lowest,
+// so ••• sits at the bottom like on the feed and post pages.
+- (NSArray<UIBarButtonItem *> *)accountActionItems {
+    if (!self.moreItem) return @[];
+    return self.accountsItem ? @[self.moreItem, self.accountsItem] : @[self.moreItem];
+}
 - (void)setListVisible:(BOOL)visible animated:(BOOL)animated {
     [self setListVisible:visible animated:animated velocity:0];
 }
@@ -995,6 +1002,16 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     [self.view insertSubview:self.feedRail aboveSubview:self.listContainer];
     ApolloLog(@"[DuoSplit] feed sidebar built");
 }
+// Gallery View runs under the tab rail to the screen's edge, so the backdrop
+// behind the rail steps aside while it's on top. A Back swipe from it puts the
+// feed on top before it is done; the backdrop waits for that Back to finish.
+- (void)layoutFeedBackdrop:(BOOL)rail {
+    UINavigationController *feed = self.postsNavigation;
+    Class gallery = ApolloGalleryViewController.class;
+    UIViewController *leaving = [feed.transitionCoordinator viewControllerForKey:UITransitionContextFromViewControllerKey];
+    BOOL galleryShown = [feed.topViewController isKindOfClass:gallery] || [leaving isKindOfClass:gallery];
+    [self layoutTrailingBackdrop:rail && !galleryShown];
+}
 - (void)layoutFeedRail:(BOOL)rail {
     // Only built while the setting is on, so the List button's users carry
     // no hidden rail or favorite icon loads. Turning it off gives back every
@@ -1012,7 +1029,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.feedRail) return;
     self.feedRail.filled = sDuoFeedSidebarStyle == ApolloDuoFeedSidebarStyleStandard;
     self.feedRail.content = sDuoFeedSidebarContent;
-    [self layoutTrailingBackdrop:rail];
+    [self layoutFeedBackdrop:rail];
     if (self.listOmitsRailRows != rail) {
         // The list measures those rows again (ApolloDuoSplitListOmitsRailRows).
         self.listOmitsRailRows = rail;
@@ -1401,15 +1418,13 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
         && [detail.topViewController isKindOfClass:ApolloGalleryViewController.class];
     if (self.sidebarNavigationBar.hidden != galleryCovers) self.sidebarNavigationBar.hidden = galleryCovers;
     if (self.profileBackButton.hidden != galleryCovers) self.profileBackButton.hidden = galleryCovers;
-    self.moreButton.hidden = hasDetail;
-    self.accountsButton.hidden = hasDetail;
-    // Match the native rail's 48pt platter and 24pt physical edge inset.
-    // The safe-area inset includes the rail and is not its visible center.
-    CGFloat railX = self.view.bounds.size.width - 72;
-    CGFloat statusBottom = CGRectGetMaxY(self.view.window.windowScene.statusBarManager.statusBarFrame);
-    CGFloat railTop = MAX(124, statusBottom + 16);
-    self.moreButton.frame = CGRectMake(railX, railTop, 48, 48);
-    self.accountsButton.frame = CGRectMake(railX, railTop + 60, 48, 48);
+    // The overview shows its actions on the column wrapper's bar; a detail
+    // page brings its own bar instead.
+    UINavigationController *wrapper = (id)self.accountSecondary.parentViewController;
+    BOOL showActions = !hasDetail && self.moreItem;
+    if ([wrapper isKindOfClass:UINavigationController.class] && wrapper.navigationBarHidden == showActions) {
+        [wrapper setNavigationBarHidden:!showActions animated:NO];
+    }
 }
 @end
 
@@ -1430,6 +1445,9 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
 // closes the thread first, so a second Back in the feed pane is redundant.
 @property(nonatomic, weak) UINavigationItem *feedBackHiddenItem;
 @property(nonatomic, strong) NSArray<UIViewController *> *lastSettings;
+// The Settings pages the split installed by itself (ApolloDuoSplitOpenDefault),
+// weakly. A detail stack that still matches them was not opened by the reader.
+@property(nonatomic, strong) NSPointerArray *automaticDetail;
 @property(nonatomic, copy) NSString *kind;
 @property(nonatomic, copy) NSString *sidebarTitle;
 // Pages preceding a visited profile stay in their original tab's Back stack.
@@ -2127,6 +2145,8 @@ static NSUInteger ApolloDuoFeedStackKeptCount(UINavigationController *feed) {
 static char kDuoFeedRailInset;
 static BOOL ApolloDuoFeedRailReservesPage(UIViewController *page) {
     if (!page) return NO;
+    // Gallery View uses the full width, so the rail steps aside while it's on top.
+    if ([page isKindOfClass:ApolloGalleryViewController.class]) return NO;
     // The empty feed's placeholder, while the pinned drawer waits for a pick.
     if (page.class == UIViewController.class || ApolloDuoIsFeedPage(page)
         || [objc_getAssociatedObject(page, &kDuoFeedLinkPage) boolValue]) return YES;
@@ -2351,6 +2371,9 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
         UIViewController *top = live.postsNavigation.topViewController;
         ApolloDuoFeedRailApplyInsets(live, top, nil);
         [live setFeedRailShown:[live showsFeedRail] && ApolloDuoFeedRailReservesPage(top)];
+        // A cancelled Back from Gallery View leaves it on top: hide the
+        // backdrop now rather than wait for the host's next layout.
+        if ([top isKindOfClass:ApolloGalleryViewController.class]) [live layoutFeedBackdrop:[live showsFeedRail]];
         [live.view setNeedsLayout];
         if (context.isCancelled) ApolloLog(@"[DuoFeedRail] Back cancelled; rail stays %@", ApolloDuoFeedRailReservesPage(top) ? @"shown" : @"hidden");
     }];
@@ -4851,6 +4874,24 @@ static BOOL ApolloDuoSplitOpenStartupFeed(ApolloDuoSplitState *state) {
     return ApolloRouteURLThroughApp(url.URL);
 }
 
+// The split's own pick for the Settings detail column, as opposed to pages the
+// reader opened: only that pick gives way to the list on the cover display.
+static void ApolloDuoSplitSetAutomaticDetail(ApolloDuoSplitState *state, NSArray<UIViewController *> *pages) {
+    NSPointerArray *automatic = pages.count ? [NSPointerArray weakObjectsPointerArray] : nil;
+    for (UIViewController *page in pages) [automatic addPointer:(__bridge void *)page];
+    state.automaticDetail = automatic;
+}
+
+static BOOL ApolloDuoSplitDetailIsAutomatic(ApolloDuoSplitState *state, NSArray<UIViewController *> *detail) {
+    NSPointerArray *automatic = state.automaticDetail;
+    if (!detail.count) return YES;
+    if (automatic.count != detail.count) return NO;
+    for (NSUInteger index = 0; index < detail.count; index++) {
+        if ([automatic pointerAtIndex:index] != (__bridge void *)detail[index]) return NO;
+    }
+    return YES;
+}
+
 static void ApolloDuoSplitOpenDefault(ApolloDuoSplitState *state) {
     if (!state.needsDefault || state.changing || !state.split || state.outer.presentedViewController) return;
     state.needsDefault = NO;
@@ -4861,6 +4902,7 @@ static void ApolloDuoSplitOpenDefault(ApolloDuoSplitState *state) {
         } else {
             [state.secondary setViewControllers:@[[[CustomAPIViewController alloc] initWithStyle:UITableViewStyleInsetGrouped]] animated:NO];
         }
+        ApolloDuoSplitSetAutomaticDetail(state, state.secondary.viewControllers);
     } else if ([state.kind isEqualToString:@"subreddits"]) {
         state.needsDefault = !ApolloDuoSplitOpenStartupFeed(state);
     } else if ([state.kind isEqualToString:@"account"]) {
@@ -5143,56 +5185,48 @@ static void ApolloDuoAccountPrepareHost(ApolloDuoSplitState *state, ApolloDuoSpl
         host.profileBackButton = back;
     }
     __weak ApolloDuoSplitState *weakState = state;
-    UIButtonConfiguration *configuration;
     if (ownAccount) {
-        UIButton *accounts = [UIButton buttonWithType:UIButtonTypeSystem];
-        if (@available(iOS 26.0, *)) configuration = [UIButtonConfiguration glassButtonConfiguration];
-        else configuration = [UIButtonConfiguration tintedButtonConfiguration];
-        configuration.baseForegroundColor = UIColor.labelColor;
-        configuration.image = [UIImage systemImageNamed:@"person.2" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightRegular]];
-        configuration.contentInsets = NSDirectionalEdgeInsetsZero;
+        UIImage *image = [UIImage systemImageNamed:@"person.2"];
+        UIBarButtonItem *accounts = [[UIBarButtonItem alloc] initWithPrimaryAction:
+            [UIAction actionWithTitle:@"Accounts" image:image identifier:nil handler:^(__unused UIAction *action) {
+                UIViewController *root = weakState.root;
+                SEL selector = @selector(accountsBarButtonItemTappedWithSender:);
+                if ([root respondsToSelector:selector]) ((void (*)(id, SEL, id))objc_msgSend)(root, selector, nil);
+            }]];
         accounts.accessibilityLabel = @"Accounts";
-        configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-        accounts.configuration = configuration;
-        [accounts addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
-            UIViewController *root = weakState.root;
-            SEL selector = @selector(accountsBarButtonItemTappedWithSender:);
-            if ([root respondsToSelector:selector]) ((void (*)(id, SEL, id))objc_msgSend)(root, selector, nil);
-        }] forControlEvents:UIControlEventTouchUpInside];
-        accounts.tintColor = UIColor.labelColor;
-        host.accountsButton = accounts;
+        host.accountsItem = accounts;
     }
-    UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
-    if (@available(iOS 26.0, *)) configuration = [UIButtonConfiguration glassButtonConfiguration];
-    else configuration = [UIButtonConfiguration tintedButtonConfiguration];
     Ivar moreIvar = class_getInstanceVariable([profile class], "moreOptionsBarButtonItem");
     UIBarButtonItem *nativeMore = moreIvar ? object_getIvar(profile, moreIvar) : nil;
-    configuration.image = nativeMore.image ?: [UIImage systemImageNamed:@"ellipsis"];
-    configuration.contentInsets = NSDirectionalEdgeInsetsZero;
-    configuration.baseForegroundColor = UIColor.labelColor;
-    configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    more.configuration = configuration;
-    more.accessibilityLabel = @"More Options";
+    UIImage *moreImage = nativeMore.image ?: [UIImage systemImageNamed:@"ellipsis"];
+    UIBarButtonItem *more;
     if (ownAccount) {
         UIAction *trophies = [UIAction actionWithTitle:@"Trophies" image:[UIImage systemImageNamed:@"trophy"] identifier:nil handler:^(__unused UIAction *action) {
             ApolloDuoAccountSelect(weakState, @"Trophies");
         }];
         UIMenu *nativeMenu = ApolloProfileMoreMenuForController(profile);
-        more.menu = [UIMenu menuWithTitle:@"" children:[(nativeMenu.children ?: @[]) arrayByAddingObject:trophies]];
-        more.showsMenuAsPrimaryAction = YES;
+        more = [[UIBarButtonItem alloc] initWithImage:moreImage
+            menu:[UIMenu menuWithTitle:@"" children:[(nativeMenu.children ?: @[]) arrayByAddingObject:trophies]]];
     } else {
-        // Visited profiles use Apollo's own actions for that user. The native
-        // menu hook anchors its presentation to this button in the dashboard.
-        __weak UIButton *weakMore = more;
-        [more addAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
-            UIViewController *root = weakState.root;
-            SEL selector = @selector(moreOptionsBarButtonItemTappedWithSender:);
-            if ([root respondsToSelector:selector])
-                ((void (*)(id, SEL, id))objc_msgSend)(root, selector, weakMore);
-        }] forControlEvents:UIControlEventTouchUpInside];
+        // Visited profiles use Apollo's own actions for that user, presented
+        // from this item like the native bar's "...".
+        __block __weak UIBarButtonItem *weakMore = nil;
+        more = [[UIBarButtonItem alloc] initWithPrimaryAction:
+            [UIAction actionWithTitle:@"More Options" image:moreImage identifier:nil handler:^(__unused UIAction *action) {
+                UIViewController *root = weakState.root;
+                SEL selector = @selector(moreOptionsBarButtonItemTappedWithSender:);
+                if ([root respondsToSelector:selector])
+                    ((void (*)(id, SEL, id))objc_msgSend)(root, selector, weakMore);
+            }]];
+        weakMore = more;
     }
-    host.moreButton = more;
-    more.tintColor = ApolloNavigationChromeColor();
+    more.accessibilityLabel = @"More Options";
+    host.moreItem = more;
+    for (UIBarButtonItem *item in host.accountActionItems) {
+        item.tintColor = ApolloNavigationChromeColor();
+        if (@available(iOS 26.0, *)) item.sharesBackground = NO;
+        if (@available(iOS 27.1, *)) item.axisBehavior = UIBarButtonItemAxisBehaviorVerticalPreferred;
+    }
 }
 
 static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
@@ -5297,6 +5331,8 @@ static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
     }
     state.navigationBarWasHidden = outer.navigationBarHidden;
     state.sidebarTitle = state.root.navigationItem.title;
+    // Pages carried in from the single-column stack were opened by the reader.
+    state.automaticDetail = nil;
     UISplitViewController *split = [[UISplitViewController alloc] initWithStyle:UISplitViewControllerStyleDoubleColumn];
     // An unfold starts while the outer controller still has the cover
     // display's compact traits. Pin the split itself before attaching either
@@ -5418,6 +5454,17 @@ static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
         // bar (and consume the entire vertical rail under opaque themes).
         [(UINavigationController *)host.accountPrimary.parentViewController setNavigationBarHidden:YES animated:NO];
         [(UINavigationController *)host.accountSecondary.parentViewController setNavigationBarHidden:YES animated:NO];
+        // The overview's actions ride the secondary wrapper's bar (shown by
+        // layout while no detail page is open): no title or background, so
+        // only UIKit's placement of the items shows.
+        UINavigationItem *actionsItem = host.accountSecondary.navigationItem;
+        actionsItem.rightBarButtonItems = host.accountActionItems;
+        actionsItem.title = @"";
+        UINavigationBarAppearance *clear = [UINavigationBarAppearance new];
+        [clear configureWithTransparentBackground];
+        actionsItem.standardAppearance = clear;
+        actionsItem.scrollEdgeAppearance = clear;
+        actionsItem.compactAppearance = clear;
     } else {
         [split setViewController:state.primary forColumn:UISplitViewControllerColumnPrimary];
         [split setViewController:state.secondary forColumn:UISplitViewControllerColumnSecondary];
@@ -5569,11 +5616,15 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
     [state.primary setViewControllers:@[] animated:NO];
     [state.secondary setViewControllers:@[] animated:NO];
     [state.outer setOverrideTraitCollection:nil forChildViewController:state.host];
-    // Settings and Inbox have automatically selected detail pages. Account
-    // starts at Overview, so any remaining detail was opened by the user and
-    // must stay on top when the split collapses to the cover display.
+    // Settings and Inbox have automatically selected detail pages: the cover
+    // display goes back to their list. In Settings that only holds for the
+    // page the split picked itself; one the reader opened (another row, or
+    // anything pushed) stays on top when the split collapses, as Account's
+    // always do (it starts at Overview). Apollo opens the Inbox on a box by
+    // itself, which cannot be told from one the reader picked.
     BOOL overviewOnCover = !preserveDetail && !state.profilePrefix.count && !ApolloDuoSplitIsUnfolded()
-        && ([state.kind isEqualToString:@"settings"] || [state.kind isEqualToString:@"inbox"]);
+        && ([state.kind isEqualToString:@"inbox"]
+            || ([state.kind isEqualToString:@"settings"] && ApolloDuoSplitDetailIsAutomatic(state, detail)));
     NSArray *restored = overviewOnCover ? @[state.root] : [@[state.root] arrayByAddingObjectsFromArray:detail];
     if (state.profilePrefix.count) restored = [state.profilePrefix arrayByAddingObjectsFromArray:restored];
     [state.outer setViewControllers:restored animated:NO];
@@ -5597,7 +5648,8 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
     state.sidebarHiddenForGallery = NO;
     state.needsDefault = NO;
     state.changing = NO;
-    ApolloLog(@"[DuoSplit] restored single-column %@ stack", state.kind);
+    ApolloLog(@"[DuoSplit] restored single-column %@ stack pages=%lu listOnCover=%d", state.kind,
+              (unsigned long)restored.count, overviewOnCover);
 }
 
 static void ApolloDuoSplitForgetProfileForward(ApolloDuoSplitState *state) {
@@ -6071,7 +6123,8 @@ static void ApolloDuoSplitUpdate(void) {
                 if (!state.secondary.transitionCoordinator && state.secondary.navigationBarHidden != overview) {
                     [state.secondary setNavigationBarHidden:overview animated:NO];
                 }
-                if (state.host.moreButton.hidden == overview) [state.host.view setNeedsLayout];
+                UINavigationController *wrapper = (id)state.host.accountSecondary.parentViewController;
+                if (state.host.moreItem && wrapper.navigationBarHidden == overview) [state.host.view setNeedsLayout];
             }
             if ([state.primary.viewControllers.firstObject isKindOfClass:ApolloDuoAccountShortcuts.class]) {
                 [(ApolloDuoAccountShortcuts *)state.primary.viewControllers.firstObject refreshProfileMenu];
@@ -6611,6 +6664,35 @@ BOOL ApolloDuoSplitForwardInSplit(UINavigationController *navigation) {
     return YES;
 }
 
+// Apollo's link router pushes onto the tab's outer stack, which the Search,
+// Inbox and Profile splits read as a sidebar pick that replaces the detail
+// column. A link tapped inside the detail page (a Community Highlights card
+// on a subreddit opened from Search) belongs on top of that page instead, so
+// Back returns to it. The router can push a run loop turn after the tap, so
+// the note lasts up to two seconds and the next outer push uses it up.
+static __weak UIView *sDuoSplitLinkSourceView;
+static CFTimeInterval sDuoSplitLinkSourceDeadline;
+
+void ApolloDuoSplitNoteLinkSource(UIView *view) {
+    sDuoSplitLinkSourceView = view;
+    sDuoSplitLinkSourceDeadline = CACurrentMediaTime() + 2.0;
+}
+
+static BOOL ApolloDuoSplitPushOntoLinkSource(ApolloDuoSplitState *state, UINavigationController *nav,
+                                             UIViewController *page, BOOL animated) {
+    if (nav != state.outer) return NO;
+    UIView *source = sDuoSplitLinkSourceView;
+    BOOL fresh = CACurrentMediaTime() < sDuoSplitLinkSourceDeadline;
+    sDuoSplitLinkSourceView = nil;
+    // The Posts split already opens these beside the feed.
+    if (!source || !fresh || !state.split || state.changing || state.feed) return NO;
+    UIViewController *detail = state.secondary.topViewController;
+    if (!source.window || !detail.isViewLoaded || ![source isDescendantOfView:detail.view]) return NO;
+    ApolloLog(@"[DuoSplit] %@ link from the detail page pushed %@ onto it", state.kind, NSStringFromClass(page.class));
+    [state.secondary pushViewController:page animated:animated];
+    return YES;
+}
+
 // Apollo opens a Reddit link in whichever tab is showing. On Duo Settings is
 // a split, so a subreddit or post opened from Safari there landed in the
 // Settings detail column and stayed. Open it from the Posts tab instead.
@@ -6643,6 +6725,7 @@ static BOOL ApolloDuoSplitRoutePush(UINavigationController *nav, UIViewControlle
         [page isKindOfClass:UISplitViewController.class]) return NO;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(nav, YES);
     if (ApolloDuoSplitRouteSettingsRedditContent(state, page, animated)) return YES;
+    if (ApolloDuoSplitPushOntoLinkSource(state, nav, page, animated)) return YES;
     if (state.feed && !state.changing && state.host.listPinned) {
         // Any navigation (a list pick, a shortcut, an opened link) ends the
         // pinned drawer; the paths below place the page in its column.
@@ -7169,6 +7252,61 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
 %end
 %end
 
+// The Settings list and the page open beside (or over) it. A fold moves them
+// to a column of another width, or drops the page for the list and brings it
+// back at the next unfold. UIKit re-measures their rows either way, which left
+// the page a row or two away from where it was read. The feed's fold anchor
+// (ApolloDuoRail) keeps the same row at the top instead; it stays on a dropped
+// page's table until that page is shown again.
+static NSArray<UITableView *> *ApolloDuoSettingsFoldTables(UITabBarController *tabs) {
+    UINavigationController *navigation = (id)tabs.selectedViewController;
+    if (![navigation isKindOfClass:UINavigationController.class]) return @[];
+    ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
+    if (![state.kind isEqualToString:@"settings"]) return @[];
+    NSMutableArray<UITableView *> *tables = [NSMutableArray array];
+    UIViewController *top = ApolloDuoSplitDetailNavigation(navigation).topViewController;
+    for (UIViewController *page in [NSArray arrayWithObjects:state.root ?: top, top, nil]) {
+        UITableView *table = page.isViewLoaded ? ApolloDuoSplitFindTable(page.view) : nil;
+        if (table && ![tables containsObject:table]) [tables addObject:table];
+    }
+    return tables;
+}
+
+static void ApolloDuoSettingsRestoreFoldAnchors(UITabBarController *tabs, BOOL finalPass) {
+    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailRestoreFoldAnchor(table, finalPass);
+}
+
+// A fold while another tab is up re-hosts the Settings pages unseen, so the
+// passes above never reach them: leaving the tab takes the anchors, coming back
+// to it puts the rows back (nothing moves if no fold came in between).
+static void ApolloDuoSettingsTabWillChange(UITabBarController *tabs, UIViewController *next) {
+    if (!ApolloDeviceIsDuo() || next == tabs.selectedViewController) return;
+    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, NO);
+}
+
+static void ApolloDuoSettingsTabDidChange(UITabBarController *tabs, UIViewController *previous) {
+    if (!ApolloDeviceIsDuo() || previous == tabs.selectedViewController
+        || !ApolloDuoSettingsFoldTables(tabs).count) return;
+    ApolloDuoSettingsRestoreFoldAnchors(tabs, NO);
+    __weak UITabBarController *weakTabs = tabs;
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloDuoSettingsRestoreFoldAnchors(weakTabs, NO); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // A fold in flight by now kept the anchors: its own last pass ends them.
+        if (!sDuoSplitSizeCoordinator) ApolloDuoSettingsRestoreFoldAnchors(weakTabs, YES);
+    });
+}
+
+// An unfold's first step can be a safe-area change, a layout pass ahead of the
+// size change below (it is in the Duo simulator). UITableView drops its
+// measured row heights on it, so by viewWillTransitionToSize: the rows have
+// already moved under the same contentOffset. The hinge reports first: the
+// Settings anchors are taken when it changes state (ApolloDuoRail).
+static void ApolloDuoSettingsHingeChanged(void) {
+    UITabBarController *tabs = (id)ApolloMainTabBarController();
+    if (![tabs isKindOfClass:UITabBarController.class]) return;
+    for (UITableView *table in ApolloDuoSettingsFoldTables(tabs)) ApolloDuoRailCaptureFoldAnchor(table, YES);
+}
+
 %hook UITabBarController
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     // Fold, rotation or hinge: no drag survives a resize.
@@ -7214,6 +7352,7 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
                   size.width, size.height, sDuoSplitInputHeldSize.width, sDuoSplitInputHeldSize.height);
     }
     ApolloLog(@"[DuoSplit] preparing all tabs for %.0fx%.0f", size.width, size.height);
+    for (UITableView *table in ApolloDuoSettingsFoldTables(self)) ApolloDuoRailCaptureFoldAnchor(table, NO);
     [UIView performWithoutAnimation:^{ ApolloDuoSplitUpdate(); }];
     %orig(size, coordinator);
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
@@ -7238,9 +7377,17 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
             }
         }
         restoreSectionPosition();
+        ApolloDuoSettingsRestoreFoldAnchors(self, NO);
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         if (sDuoSplitSizeCoordinator != coordinator) return;
         restoreSectionPosition();
+        ApolloDuoSettingsRestoreFoldAnchors(self, NO);
+        // A restored page can settle its row heights a beat after the columns.
+        // A fold that started in the meantime kept these anchors for itself.
+        __weak UITabBarController *weakTabs = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!sDuoSplitSizeCoordinator) ApolloDuoSettingsRestoreFoldAnchors(weakTabs, YES);
+        });
         sDuoSplitResizingTabs = nil;
         sDuoSplitSizeCoordinator = nil;
         ApolloDuoSplitRepairSafeAreas(self);
@@ -7254,15 +7401,29 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
 }
 - (void)setSelectedViewController:(UIViewController *)controller {
     BOOL mainTabs = self == (id)ApolloMainTabBarController();
-    if (mainTabs) ApolloDuoSplitUpdate();
+    UIViewController *previous = self.selectedViewController;
+    if (mainTabs) {
+        ApolloDuoSettingsTabWillChange(self, controller);
+        ApolloDuoSplitUpdate();
+    }
     %orig(controller);
-    if (mainTabs) ApolloDuoSplitScheduleUpdate();
+    if (mainTabs) {
+        ApolloDuoSettingsTabDidChange(self, previous);
+        ApolloDuoSplitScheduleUpdate();
+    }
 }
 - (void)setSelectedIndex:(NSUInteger)index {
     BOOL mainTabs = self == (id)ApolloMainTabBarController();
-    if (mainTabs) ApolloDuoSplitUpdate();
+    UIViewController *previous = self.selectedViewController;
+    if (mainTabs) {
+        ApolloDuoSettingsTabWillChange(self, index < self.viewControllers.count ? self.viewControllers[index] : nil);
+        ApolloDuoSplitUpdate();
+    }
     %orig(index);
-    if (mainTabs) ApolloDuoSplitScheduleUpdate();
+    if (mainTabs) {
+        ApolloDuoSettingsTabDidChange(self, previous);
+        ApolloDuoSplitScheduleUpdate();
+    }
 }
 %end
 
@@ -7387,23 +7548,48 @@ static CGFloat ApolloDuoEmptyStateCenterX(UILabel *label, CGFloat nativeX) {
 %end
 %end
 
+// Apollo's segment strips (Friends, Traffic Stats) are a UIToolbar holding a
+// UISegmentedControl, both framed against the whole view width. Fit them to
+// pane's width, keeping Apollo's vertical placement and its equal segment
+// inset on each side.
+static void ApolloDuoFitSegmentStrip(UIView *toolbar, UIView *segments, CGRect pane) {
+    if (toolbar) {
+        CGRect frame = toolbar.frame;
+        frame.origin.x = CGRectGetMinX(pane);
+        frame.size.width = CGRectGetWidth(pane);
+        if (!CGRectEqualToRect(toolbar.frame, frame)) toolbar.frame = frame;
+    }
+    if (segments) {
+        CGRect frame = segments.frame;
+        frame.size.width = MAX(0, CGRectGetWidth(pane) - 2 * CGRectGetMinX(frame));
+        if (!CGRectEqualToRect(segments.frame, frame)) segments.frame = frame;
+    }
+}
+
 // Friends uses manually positioned tables and a toolbar, rather than a native
-// table-controller header. Its original layout assumes the whole window width.
+// table-controller header. Its original layout assumes the whole window width,
+// which the split's detail column and the folded cover's rail both cut into.
 %hook _TtC6Apollo21FriendsViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIViewController *controller = (id)self;
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(controller.navigationController, NO);
-    if (!state.split || controller.navigationController != state.secondary) return;
+    BOOL column = state.split && controller.navigationController == state.secondary;
+    if (!column && !ApolloDuoUsesCoverContentInsets()) return;
     UIView *view = controller.view;
     CGRect pane = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
     if (pane.size.width <= 0 || pane.size.height <= 44) return;
     Ivar toolbarIvar = class_getInstanceVariable([controller class], "segmentedControlToolbar");
     UIToolbar *toolbar = toolbarIvar ? object_getIvar(self, toolbarIvar) : nil;
-    CGRect toolbarFrame = CGRectMake(pane.origin.x, pane.origin.y, pane.size.width, 44);
-    if (toolbar && !CGRectEqualToRect(toolbar.frame, toolbarFrame)) toolbar.frame = toolbarFrame;
     Ivar segmentIvar = class_getInstanceVariable([controller class], "typeSegmentedControl");
     UISegmentedControl *segments = segmentIvar ? object_getIvar(self, segmentIvar) : nil;
+    if (!column) {
+        // Folded cover: the safe area stops short of the trailing rail.
+        ApolloDuoFitSegmentStrip(toolbar, segments, pane);
+        return;
+    }
+    CGRect toolbarFrame = CGRectMake(pane.origin.x, pane.origin.y, pane.size.width, 44);
+    if (toolbar && !CGRectEqualToRect(toolbar.frame, toolbarFrame)) toolbar.frame = toolbarFrame;
     if (segments) {
         CGRect frame = segments.frame;
         frame.size.width = MAX(0, pane.size.width - 32);
@@ -7436,6 +7622,57 @@ static CGFloat ApolloDuoEmptyStateCenterX(UILabel *label, CGFloat nativeX) {
     }
 }
 
+%end
+
+// Traffic Stats frames everything against the whole view width on every
+// layout: square charts at x 0 with titles centered above them, in two chart
+// scroll views, plus the Subs chart, the tables web view and the spinner. The
+// Duo's rail (and a split's leading column) cover part of that width.
+static BOOL ApolloDuoTrafficSpansWidth(UIView *view, CGFloat width) {
+    return fabs(CGRectGetMinX(view.frame)) < 0.5 && fabs(CGRectGetWidth(view.frame) - width) < 0.5;
+}
+
+static void ApolloDuoFitTrafficChildren(UIView *container, CGFloat fullWidth, CGFloat minX, CGFloat width) {
+    for (UIView *child in container.subviews) {
+        if ([child isKindOfClass:UILabel.class]) {
+            // Chart titles: recenter only what Apollo centered on the full width.
+            CGPoint center = child.center;
+            if (fabs(center.x - fullWidth / 2.0) >= 1.0) continue;
+            center.x = minX + width / 2.0;
+            child.center = center;
+        } else if (ApolloDuoTrafficSpansWidth(child, fullWidth)) {
+            // Charts keep Apollo's height so nothing below them moves.
+            CGRect frame = child.frame;
+            frame.origin.x = minX;
+            frame.size.width = width;
+            child.frame = frame;
+        }
+    }
+}
+
+%hook _TtC6Apollo30SubredditTrafficViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIView *view = ((UIViewController *)self).view;
+    CGFloat fullWidth = CGRectGetWidth(view.bounds);
+    CGRect pane = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
+    if (CGRectGetWidth(pane) <= 0 || CGRectGetWidth(pane) >= fullWidth - 0.5) return;
+    ApolloDuoFitTrafficChildren(view, fullWidth, CGRectGetMinX(pane), CGRectGetWidth(pane));
+    ApolloDuoFitSegmentStrip(ApolloObjectIvar(self, "segmentedControlToolbar"),
+                             ApolloObjectIvar(self, "trafficTypeSegmentedControl"), pane);
+    for (UIView *child in view.subviews) {
+        if (![child isKindOfClass:UIScrollView.class]) continue;
+        UIScrollView *charts = (UIScrollView *)child;
+        CGFloat width = CGRectGetWidth(charts.bounds);
+        ApolloDuoFitTrafficChildren(charts, fullWidth, 0, width);
+        // A full-width content size would let the narrower page scroll sideways.
+        CGSize size = charts.contentSize;
+        if (fabs(size.width - fullWidth) < 0.5) {
+            size.width = width;
+            charts.contentSize = size;
+        }
+    }
+}
 %end
 
 @interface ApolloDuoCommentsPage : UIViewController @end
@@ -7579,6 +7816,12 @@ static void ApolloDuoSlideFitDisplay(id builder) {
     [NSNotificationCenter.defaultCenter addObserverForName:ApolloDuoFoldDidChangeNotification
         object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
             ApolloDuoSplitScheduleUpdate();
+        }];
+    // Delivered in place (no queue): the anchors have to be read before the
+    // hinge update returns and the display change starts.
+    [NSNotificationCenter.defaultCenter addObserverForName:ApolloDuoHingeStatusDidChangeNotification
+        object:nil queue:nil usingBlock:^(__unused NSNotification *note) {
+            ApolloDuoSettingsHingeChanged();
         }];
     // Editing, or a keyboard with a frame (web inputs post no editing
     // notices), starts a hold; iOS sends a zero-height keyboard notice on

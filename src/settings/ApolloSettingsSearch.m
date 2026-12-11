@@ -7,6 +7,8 @@
 #import "ApolloState.h"
 #import "ApolloDuoRail.h"
 #import "ApolloSpelling.h"
+#import "ApolloWebJSON.h"
+#import "ApolloWhatsNew.h"
 #import "settings/ApolloSettingsForm.h"
 #import "settings/ApolloSettingsRouter.h"
 #import "settings/ApolloSetupAssistant.h"
@@ -264,6 +266,19 @@ static NSArray<ApolloSettingsSearchEntry *> *ApolloSettingsSearchBuildIndex(UITr
         [entries addObject:entry];
     }
 
+    // The tweak's What's New row on the Settings root (ApolloSettings.xm). As a row that is tapped
+    // (it opens the sheet) it ranks above About's What's New, which shows Apollo's old notes.
+    if (ApolloWhatsNewAvailable()) {
+        ApolloSettingsSearchEntry *whatsNew = [[ApolloSettingsSearchEntry alloc] init];
+        whatsNew.title = @"What's New";
+        whatsNew.breadcrumb = @"Settings";
+        whatsNew.nativePath = @[];
+        whatsNew.rowTitle = @"What's New";
+        whatsNew.pushesFinalRow = YES;
+        whatsNew.iconImage = ApolloSettingsIconTileImage(@"megaphone.fill", UIColor.systemBlueColor, traits);
+        [entries addObject:whatsNew];
+    }
+
     // Runtime-injected leaf rows do not exist in the generated native crawl.
     // Disclosure injections are already represented by router entries above;
     // the switches appended to Apollo's Appearance sections (Color Flairs,
@@ -303,6 +318,17 @@ static NSArray<ApolloSettingsSearchEntry *> *ApolloSettingsSearchBuildIndex(UITr
     stickiedMarkRead.nativePath = @[ @"General", @"Mark Read / Hiding Posts" ];
     stickiedMarkRead.rowTitle = @"Mark Stickied Posts Read";
     [entries addObject:stickiedMarkRead];
+
+    // Appended to Mark Read / Hiding Posts by ApolloShowHiddenPostsSettings.xm,
+    // which leaves the section out for API-key-free accounts.
+    for (NSString *title in ApolloWebJSONHasUsableSession() ? @[] : @[ @"Show Hidden Posts", @"Remember Per Subreddit" ]) {
+        ApolloSettingsSearchEntry *entry = [[ApolloSettingsSearchEntry alloc] init];
+        entry.title = title;
+        entry.breadcrumb = @"General → Mark Read / Hiding Posts → Subreddit Feeds";
+        entry.nativePath = @[ @"General", @"Mark Read / Hiding Posts" ];
+        entry.rowTitle = title;
+        [entries addObject:entry];
+    }
 
     // Resolve a leading icon for every result so the list is visually uniform:
     //   own row icon (captured above) → the parent screen/section's icon (by
@@ -385,9 +411,14 @@ static BOOL ApolloSearchTokenFuzzyMatchesWord(NSString *token, NSString *word) {
     return ApolloSearchEditDistanceAtMost(token, word, 1) <= 1;
 }
 
+// The keyboard types a curly apostrophe (Smart Punctuation) and row titles use either kind.
+static NSString *ApolloSearchStraightApostrophes(NSString *string) {
+    return [string stringByReplacingOccurrencesOfString:@"\u2019" withString:@"'"];
+}
+
 static NSInteger ApolloSearchScore(ApolloSettingsSearchEntry *entry, NSString *query) {
     static NSStringCompareOptions const opts = NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch;
-    NSString *title = entry.title;
+    NSString *title = ApolloSearchStraightApostrophes(entry.title);
 
     NSInteger score = -1;
     if ([title rangeOfString:query options:opts | NSAnchoredSearch].location != NSNotFound) {
@@ -575,7 +606,8 @@ static void ApolloSettingsSearchOpenEntry(UIViewController *settingsVC, ApolloSe
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    NSString *query = [searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSString *query = ApolloSearchStraightApostrophes([searchController.searchBar.text
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]);
     if (query.length == 0) {
         self.results = @[];
         [self.tableView reloadData];

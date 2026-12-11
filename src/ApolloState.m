@@ -7,6 +7,8 @@ NSString *sImgurClientId = nil;
 NSString *sImageChestAPIToken = nil;
 NSString *sRedirectURI = nil;
 NSString *sUserAgent = nil;
+BOOL sSendRedditDeviceID = NO;
+BOOL sKeepRedditCookies = NO;
 NSString *sRandomSubredditsSource = nil;
 NSString *sRandNsfwSubredditsSource = nil;
 NSString *sTrendingSubredditsSource = nil;
@@ -150,8 +152,6 @@ NSInteger sSubredditFeedLayout = ApolloSubredditFeedLayoutRows;
 BOOL sPerAccountFavoritesEnabled = NO;
 BOOL sSortFavoritesAlphabetically = NO;
 BOOL sConfirmFavoriteToggle = NO;
-BOOL sShowHiddenPostsInSubreddits = NO;
-BOOL sShowHiddenPostsRememberPerSubreddit = NO;
 BOOL sHideSubredditListDescriptions = NO;
 BOOL sHideMultiredditDescriptions = NO;
 BOOL sEnableFlairColors = NO;
@@ -234,11 +234,13 @@ NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
 
 BOOL sWebJSONEnabled = NO;
+BOOL sSuspensionBannerEnabled = YES;
 BOOL sReduceRateLimiting = NO;
 NSInteger sReduceRateLimitingPauseAt = 70;
 BOOL sRateLimitWarnings = NO;
 BOOL sRateLimitMeter = NO;
 BOOL sKeylessRouteUpdates = YES;
+BOOL sHoustonEnabled = NO;
 BOOL sPollsFeatureEnabled = NO;
 NSInteger sPollOptionAlignment = ApolloPollOptionAlignmentCenter;
 NSString *sWebSessionCookieHeader = nil;
@@ -263,6 +265,7 @@ NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides = nil;
 
 NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits = nil;
 NSArray<NSString *> *sPostFilterNameSubstrings = nil;
+BOOL sFilterListsSortAlphabetically = YES;
 
 float ApolloSanitizedHoldSpeed(float value) {
     // The exact speeds offered by the picker (mirrors the video player's menu,
