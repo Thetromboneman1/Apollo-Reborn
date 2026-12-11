@@ -1,7 +1,6 @@
-// Show Hidden Posts settings: a section appended below Auto Hide on Apollo's
-// Mark Read / Hiding Posts screen, a Eureka form.
-// ApolloNativeTableAppendSection() (settings/ApolloNativeTableProxy.h) answers
-// every call for the section and passes native calls through unchanged.
+// Show Hidden Posts settings: a "Subreddit Feeds" section below Auto Hide on
+// Apollo's Mark Read / Hiding Posts screen. ApolloSettingsGeneralTable owns that
+// table; this file only registers the section and builds its cells.
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -11,16 +10,19 @@
 #import "ApolloThemeRuntime.h"
 #import "ApolloWebJSON.h"
 #import "UserDefaultConstants.h"
-#import "settings/ApolloNativeTableProxy.h"
+#import "settings/ApolloSettingsGeneralTable.h"
 
 enum {
     ApolloSHPRowShow = 0,
     ApolloSHPRowRemember,
     ApolloSHPRowReset,
+    ApolloSHPRowCount,
 };
 
 static NSString *const kApolloSHPFooter =
-    @"Posts you hid show up again in subreddit feeds. That includes posts hidden by Hide Read Posts, Auto Hide Read Posts and Reddit's “hide posts I voted on” options. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits.";
+    @"Posts you hid show up again in subreddit feeds. That includes posts hidden by Hide Read Posts, Auto Hide Read Posts and Reddit's \"hide posts I voted on\" options. Home, Popular, All and multireddits still hide them.\n\nA subreddit's ••• menu changes this for that subreddit. Remember Per Subreddit keeps that choice after Apollo quits.";
+
+static const void *kApolloSHPCellsKey = &kApolloSHPCellsKey;
 
 static UISwitch *ApolloSHPFirstSwitch(UIView *view) {
     if ([view isKindOfClass:[UISwitch class]]) return (UISwitch *)view;
@@ -31,70 +33,49 @@ static UISwitch *ApolloSHPFirstSwitch(UIView *view) {
     return nil;
 }
 
-@interface ApolloSHPSection : NSObject <ApolloNativeTableSection> {
-    UITableViewCell *_cells[3];
-}
-@end
-
-@implementation ApolloSHPSection
-
-// Reddit ignores show=all for API-key-free accounts.
-- (BOOL)isVisible {
-    return !ApolloWebJSONHasUsableSession();
-}
-
-- (NSInteger)numberOfRows {
-    // Also this launch's choices: they win over the setting until Apollo quits.
-    return ApolloShowHiddenHasChoices([NSUserDefaults standardUserDefaults]) ? 3 : 2;
-}
-
-- (NSString *)headerTitle {
-    return @"Subreddit Feeds";
-}
-
-- (NSString *)footerTitle {
-    return kApolloSHPFooter;
-}
-
-// A ••• menu may have changed the choices while another screen was on top.
-- (void)sectionDidRefresh {
-    ((UISwitch *)_cells[ApolloSHPRowShow].accessoryView).on = ApolloShowHiddenShowsInSubreddits();
-    ((UISwitch *)_cells[ApolloSHPRowRemember].accessoryView).on = ApolloShowHiddenRemembersChoices();
-}
-
-- (UITableViewCell *)cellForRow:(NSInteger)row donor:(UITableViewCell *)donor tableView:(UITableView *)tv {
-    if (row < ApolloSHPRowShow || row > ApolloSHPRowReset) return nil;
-    UITableViewCell *cell = _cells[row];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.numberOfLines = 0;
-        if (row == ApolloSHPRowReset) {
-            cell.textLabel.text = @"Reset Subreddit Choices";
-        } else {
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            UISwitch *toggle = [[UISwitch alloc] init];
-            if (row == ApolloSHPRowShow) {
-                cell.textLabel.text = @"Show Hidden Posts";
-                [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
-                    BOOL on = ((UISwitch *)action.sender).isOn;
-                    ApolloShowHiddenSetShowsInSubreddits(on);
-                    [[NSUserDefaults standardUserDefaults] setBool:on forKey:UDKeyShowHiddenPostsInSubreddits];
-                }] forControlEvents:UIControlEventValueChanged];
+// Built once per screen instance, kept on the screen, re-read from defaults and
+// restyled from the live donor on every dequeue.
+static UITableViewCell *ApolloSHPCell(UIViewController *vc, NSInteger row, UITableViewCell *donor) {
+    if (row < 0 || row >= ApolloSHPRowCount) return nil;
+    NSMutableArray<UITableViewCell *> *cells = objc_getAssociatedObject(vc, kApolloSHPCellsKey);
+    if (!cells) {
+        cells = [NSMutableArray arrayWithCapacity:ApolloSHPRowCount];
+        for (NSInteger i = 0; i < ApolloSHPRowCount; i++) {
+            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            cell.textLabel.numberOfLines = 0;
+            if (i == ApolloSHPRowReset) {
+                cell.textLabel.text = @"Reset Subreddit Choices";
             } else {
-                cell.textLabel.text = @"Remember Per Subreddit";
-                [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
-                    BOOL on = ((UISwitch *)action.sender).isOn;
-                    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-                    [defaults setBool:on forKey:UDKeyShowHiddenPostsRememberPerSubreddit];
-                    ApolloShowHiddenSetRemembersChoices(on, defaults);
-                }] forControlEvents:UIControlEventValueChanged];
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                UISwitch *toggle = [[UISwitch alloc] init];
+                if (i == ApolloSHPRowShow) {
+                    cell.textLabel.text = @"Show Hidden Posts";
+                    [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+                        BOOL on = ((UISwitch *)action.sender).isOn;
+                        ApolloShowHiddenSetShowsInSubreddits(on);
+                        [[NSUserDefaults standardUserDefaults] setBool:on forKey:UDKeyShowHiddenPostsInSubreddits];
+                    }] forControlEvents:UIControlEventValueChanged];
+                } else {
+                    cell.textLabel.text = @"Remember Per Subreddit";
+                    [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+                        BOOL on = ((UISwitch *)action.sender).isOn;
+                        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+                        [defaults setBool:on forKey:UDKeyShowHiddenPostsRememberPerSubreddit];
+                        ApolloShowHiddenSetRemembersChoices(on, defaults);
+                    }] forControlEvents:UIControlEventValueChanged];
+                }
+                toggle.accessibilityLabel = cell.textLabel.text;
+                cell.accessoryView = toggle;
             }
-            toggle.accessibilityLabel = cell.textLabel.text;
-            cell.accessoryView = toggle;
+            [cells addObject:cell];
         }
-        _cells[row] = cell;
-        [self sectionDidRefresh];
+        objc_setAssociatedObject(vc, kApolloSHPCellsKey, cells, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+
+    UITableViewCell *cell = cells[row];
+    UISwitch *toggle = [cell.accessoryView isKindOfClass:[UISwitch class]] ? (UISwitch *)cell.accessoryView : nil;
+    if (row == ApolloSHPRowShow) toggle.on = ApolloShowHiddenShowsInSubreddits();
+    if (row == ApolloSHPRowRemember) toggle.on = ApolloShowHiddenRemembersChoices();
 
     // Borrow the live theming of the screen's first native switch row.
     if (donor) {
@@ -102,21 +83,15 @@ static UISwitch *ApolloSHPFirstSwitch(UIView *view) {
         cell.textLabel.font = donor.textLabel.font;
         cell.textLabel.textColor = donor.textLabel.textColor;
         UISwitch *donorSwitch = ApolloSHPFirstSwitch(donor);
-        if (donorSwitch && [cell.accessoryView isKindOfClass:[UISwitch class]]) {
-            ((UISwitch *)cell.accessoryView).onTintColor = donorSwitch.onTintColor;
-        }
+        if (donorSwitch && toggle) toggle.onTintColor = donorSwitch.onTintColor;
     }
     if (row == ApolloSHPRowReset) {
-        cell.textLabel.textColor = ApolloThemeAccentColor() ?: tv.tintColor ?: [UIColor systemBlueColor];
+        cell.textLabel.textColor = ApolloThemeAccentColor() ?: vc.view.tintColor ?: [UIColor systemBlueColor];
     }
     return cell;
 }
 
-- (BOOL)canSelectRow:(NSInteger)row {
-    return row == ApolloSHPRowReset;
-}
-
-- (void)didSelectRow:(__unused NSInteger)row viewController:(UIViewController *)vc {
+static void ApolloSHPPromptReset(UIViewController *vc) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset Subreddit Choices?"
                                                                    message:@"Every subreddit goes back to the Show Hidden Posts setting."
                                                             preferredStyle:UIAlertControllerStyleAlert];
@@ -124,37 +99,27 @@ static UISwitch *ApolloSHPFirstSwitch(UIView *view) {
     __weak UIViewController *weakVC = vc;
     [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
         ApolloShowHiddenClearChoices([NSUserDefaults standardUserDefaults]);
-        ApolloNativeTableRefreshAppendedSection(weakVC);
+        ApolloNativeSettingsRefreshAppendedSection(weakVC);
     }]];
     [vc presentViewController:alert animated:YES completion:nil];
 }
 
-@end
-
-%hook _TtC6Apollo41SettingsMarkReadHidingPostsViewController
-
-- (void)viewDidLoad {
-    %orig;   // Eureka builds the form and claims the table's delegate/dataSource here
-    UIViewController *vc = (UIViewController *)self;
-    if (!ApolloNativeTableAppendSection(vc, [ApolloSHPSection new])) {
-        ApolloLog(@"[ShowHiddenPosts] no table on Mark Read / Hiding Posts; leaving it native");
-        return;
-    }
-    ApolloLog(@"[ShowHiddenPosts] settings section installed on Mark Read / Hiding Posts");
-}
-
-- (void)viewWillAppear:(BOOL)animated {
-    %orig;
-    ApolloNativeTableRefreshAppendedSection((UIViewController *)self);
-}
-
-%end
-
 %ctor {
-    Class cls = objc_getClass("_TtC6Apollo41SettingsMarkReadHidingPostsViewController");
-    if (!cls) {
-        ApolloLog(@"[ShowHiddenPosts] Mark Read / Hiding Posts screen not found; settings not shown");
-        return;
-    }
-    %init(_TtC6Apollo41SettingsMarkReadHidingPostsViewController = cls);
+    ApolloNativeSettingsAppendSection(ApolloNativeSettingsScreenMarkReadHidingPosts,
+        @"Subreddit Feeds", kApolloSHPFooter,
+        ^BOOL {
+            // Reddit ignores show=all for API-key-free accounts.
+            return !ApolloWebJSONHasUsableSession();
+        },
+        ^NSInteger {
+            // Also this launch's choices: they win over the setting until Apollo quits.
+            return ApolloShowHiddenHasChoices([NSUserDefaults standardUserDefaults]) ? ApolloSHPRowCount
+                                                                                     : ApolloSHPRowReset;
+        },
+        ^UITableViewCell *(UIViewController *vc, NSInteger row, UITableViewCell *donor) {
+            return ApolloSHPCell(vc, row, donor);
+        },
+        ^(UIViewController *vc, NSInteger row) {
+            if (row == ApolloSHPRowReset) ApolloSHPPromptReset(vc);
+        });
 }

@@ -255,7 +255,6 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloCommentNavigationModel.m \
     $(SRC_DIR)/ApolloCommentNavigator.xm \
     $(SRC_DIR)/ApolloCommentNavigatorUI.xm \
-    $(SRC_DIR)/settings/ApolloNativeTableProxy.m \
     $(SRC_DIR)/settings/ApolloSettingsGeneralTable.xm \
     $(SRC_DIR)/settings/ApolloSettingsNativeInjections.xm \
     $(SRC_DIR)/ApolloPerPostCommentSort.xm \
