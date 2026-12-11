@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Add **TrollStore** to the in-app update chooser for existing TrollStore installations, with an in-place IPA hand-off.
 
-## [v4.2.0] - 2026-MM-??
+## [v4.2.0] - 2026-12-04
 
 ### Features
 
@@ -43,7 +43,11 @@ All notable changes to this project will be documented in this file.
   - A thread you swipe back keeps its Find in Comments bar and header video, and a swipe you let go of early leaves the thread as it was
 - Add **Mark Stickied Posts Read** so Mark Read on Scroll also marks stickied posts read once you scroll past them, which Apollo never did (#1795: @icpryde)
   - Off by default under Settings → General → Mark Read / Hiding Posts
+- Add **Show Hidden Posts** so posts you hid show up again in a subreddit's own feed, while Home, Popular, All and multireddits keep hiding them (#1760: @Tokahiro, @icpryde)
+  - Off by default under Settings → General → Mark Read / Hiding Posts → Subreddit Feeds, for signed-in accounts with an API key. It also brings back posts hidden by Hide Read Posts, Auto Hide Read Posts and Reddit's "hide posts I voted on" options
+  - A subreddit's ••• menu turns it on or off for that subreddit, and **Remember Per Subreddit** keeps that choice after Apollo quits
 - Add a **Monochrome** Icon Style for Feed Shortcuts that shows Tinted's icons in white in Dark Mode and black in Light Mode, under Subreddits → Feed Shortcuts → Icon Style (#1749: @IllIIllIllIllII)
+- Add Liquid Glass versions of Qi Sandor's **Ye Snow Guardian** and **Gingerbread George** to the **Classics** app icons, and show them in the Christmas Daily Spotlight in place of the Ultra ones (#1830: @IllIIllIllIllII)
 - Show **Friends**, the **flair picker** and a subreddit's **Bans**, **Mutes**, **Approved Submitters** and **Removal Reasons** as rounded inset cards on iOS 26, like Settings and Apollo's other lists (#1819: @IllIIllIllIllII)
   - On Liquid Glass, Bans, Mutes and the Mod Mail inbox give their two top-right buttons room instead of squeezing them into one pill
 
@@ -65,10 +69,13 @@ All notable changes to this project will be documented in this file.
   - Apollo now picks the sign-in sheet for you, so **Universal OAuth Sign-In** is gone: the system sheet, with passkeys and Sign in with Apple, on iOS 16 and later, and the in-app sheet for "Web app" keys and iOS 15
 - Fix Apollo **crashing at every launch** on some jailbroken iOS 14 devices since 4.1.0 (#1756: @icpryde)
 - Fix a **crash** right after opening an image when Apollo is low on memory, caused by link cards looking for faces to frame their image around (#1748: @icpryde)
+- Fix a **crash** on iPad when you tap Share in the **YouTube player**'s long-press menu; the share sheet now opens in the middle of the screen (#1832: @icpryde)
 - Fill the screen with tall images and vertical videos in the **fullscreen viewer**, and land the opening zoom where the media ends up, instead of black bands above and below and a jump right after it opens (#1739: @IllIIllIllIllII)
   - Tall media now runs under the Dynamic Island and home indicator, like Photos; Close, the page count and the vote bar stay on top
 - Zoom open any page you tap in a **feed gallery**, instead of pages after the third fading to black until the image downloads (#1738: @IllIIllIllIllII)
 - Show each post once on **Home** and other feeds when Reddit sends the same post more than once, instead of repeats that vanish and make the list jump when the next page loads (#1747: @icpryde)
+- Show Reddit's **content warning** when you open a subreddit Reddit puts one in front of, such as r/Drugs, and accept it with **Continue**, instead of "Couldn't load posts" every time until you accepted it on Reddit's website (#1796: @icpryde)
+  - After **Not Now**, the feed says the subreddit has a content warning and **View Warning** opens it again. API-key accounts that haven't signed in to reddit.com, the sign-in Polls use, get **Open Reddit** in place of Continue, and an expired sign-in asks you to sign in again
 - Keep **subreddit icons** after relaunching Apollo, instead of Favorites and other subreddits in the subreddit list going back to letter placeholders every other launch (#1803: @DeltAndy123)
 - Slide out just the subreddit you **swipe to Unfavorite** in the subreddit list, instead of other favorites vanishing, a gap opening and a row sliding sideways (#1754: @IllIIllIllIllII)
 - Keep **Moderator Posts** hidden in the subreddit list after you hide every subreddit you moderate, instead of Edit bringing it back and leaving a gap in your favorites (#1775: @IllIIllIllIllII)
@@ -76,8 +83,11 @@ All notable changes to this project will be documented in this file.
 - Show the right **separators** in subreddit feeds with **Community Highlights** on when sorted by New, Top, Rising or Controversial, instead of a missing line under the first post and a double-thick one where a pinned post was hidden (#1807: @IllIIllIllIllII)
 - Load a different community each time you pull to refresh **Random** or **Random NSFW**, and name a banned or private pick in the title and error instead of the previous community (#1724: @DeltAndy123)
 - Write **Apollo AI** summaries in the language you picked, instead of sometimes in the article's own language when it's long and in another script such as Arabic (#1737: @icpryde)
+- Show a removed, deleted or hidden post's text in **Hidden & Deleted**, on its card and above its comments, instead of a blank space (a hidden post only got its text the second time you opened it) (#1828: @icpryde)
+  - Hidden & Deleted now loads on **API-Key-Free** accounts, as the account you're using, and says when Reddit couldn't be asked instead of "No hidden or deleted posts found"
 - Keep the **Find in Comments** bar intact on Liquid Glass when you start a swipe back and let go, and fade its match count away with it when it scrolls off, instead of the bar losing its glass or staying stuck in its searching layout and the count floating over the comments (#1808, #1809: @IllIIllIllIllII)
 - Hide the header and tab bar as you scroll **Friends**' Posts and Comments and a subreddit's **Traffic Stats** on Liquid Glass, with the tabs under the header hiding along with it (#1814: @IllIIllIllIllII)
+- Make **Apollo Reborn's settings rows** the same height as Apollo's own at every text size on the classic look, instead of shorter rows at larger text sizes and on iPad (#1823: @IllIIllIllIllII)
 - Keep the feed scrolling when you swipe back from a post after folding, unfolding or rotating the **iPhone Duo**, instead of the feed freezing with overlapping rows until you switched tabs (#1813: @IllIIllIllIllII)
 - Fix a crash while using **Find in Comments** on the unfolded iPhone Duo, such as unfolding the phone in the middle of a search (#1778: @IllIIllIllIllII)
 - Show feed posts in full on the **iPhone Duo** after you rotate, fold or unfold, switch between the Focused feed and Original, or return to Apollo, instead of some images staying cut off with no vote row below (#1769: @IllIIllIllIllII)
@@ -86,6 +96,7 @@ All notable changes to this project will be documented in this file.
 - Scroll to the top when you tap the top of the screen on the **iPhone Duo** with **Hide Header on Scroll** on, instead of opening the post under your finger once the header has hidden (#1758: @IllIIllIllIllII)
   - Taps near the middle of the top scroll up even with Pixel Pals on, and in the open iPhone Duo's split view a top tap scrolls only the column you tapped
 - Reopen the **subreddit list** on the unfolded iPhone Duo where you left it, instead of jumping back to Home, Popular and All every time, and keep your place across rotating, folding and unfolding (#1753: @IllIIllIllIllII)
+- Keep the **Settings** page you opened, and your place on it, when you fold or unfold the **iPhone Duo**, instead of the closed iPhone Duo going back to the Settings list and the page coming back several rows off after unfolding (#1833: @icpryde)
 - Keep the feed behind a fullscreen image or video the right way up while you swipe it away on the unfolded **iPhone Duo** in landscape, instead of turned sideways with the tab bar across the top (#1740: @IllIIllIllIllII)
 - Keep comments in place on the **iPhone Duo** when you let go of a Back swipe with the header hidden, instead of every comment jumping down as the header comes back (#1727: @IllIIllIllIllII)
 - Keep the **Saved!** banners for saved images and posts clear of the side rail on the closed iPhone Duo, instead of running under it (#1762: @IllIIllIllIllII)
