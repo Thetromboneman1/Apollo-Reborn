@@ -2455,22 +2455,6 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
         }
     }
 
-    // A push or pop in flight. The actions' frames below are where they will
-    // settle; refit once more at its end in case they settled elsewhere.
-    BOOL navigating = transition.isAnimated && transition != controller.completedTransition;
-    if (navigating && controller.settlingTransition != transition) {
-        controller.settlingTransition = transition;
-        __weak ApolloNavigationTitleGlassController *weakController = controller;
-        BOOL registered = [transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-            [weakController scheduleTargetRefresh];
-        }];
-        if (!registered) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                (int64_t)((transition.transitionDuration + 0.05) * NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ [weakController scheduleTargetRefresh]; });
-        }
-    }
-
     // Walk the bar's view tree to find the nearest visible content edges on
     // either side. Liquid Glass pills are _UINavigationBarPlatterView instances
     // — their frame IS the visual capsule edge, so treat them as opaque content
