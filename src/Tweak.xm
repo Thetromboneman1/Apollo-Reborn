@@ -4525,6 +4525,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     NSDictionary *defaultValues = @{UDKeyBlockAnnouncements: @YES,
                                     UDKeyEnableFLEX: @NO,
                                     UDKeyAutomaticBackupsEnabled: @NO,
+                                    UDKeyHolidaySnowfallEnabled: @NO,
+                                    UDKeyHolidaySnowCapEnabled: @NO,
+                                    UDKeyHolidayTabIconsEnabled: @NO,
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
@@ -4721,6 +4724,9 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     [standardDefaults registerDefaults:defaultValues];
     ApolloApplyRecommendedSettingsMigration(standardDefaults);
     sAutomaticBackupsEnabled = [standardDefaults boolForKey:UDKeyAutomaticBackupsEnabled];
+    sHolidaySnowfallEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowfallEnabled];
+    sHolidaySnowCapEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowCapEnabled];
+    sHolidayTabIconsEnabled = [standardDefaults boolForKey:UDKeyHolidayTabIconsEnabled];
     sAutomaticBackupIntervalDays = [standardDefaults integerForKey:UDKeyAutomaticBackupIntervalDays];
     if (![@[@1, @3, @7] containsObject:@(sAutomaticBackupIntervalDays)]) {
         sAutomaticBackupIntervalDays = 3;
@@ -5068,7 +5074,7 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sSubredditFeedIconStyle = [standardDefaults integerForKey:UDKeySubredditFeedIconStyle];
     sSubredditFeedLayout = [standardDefaults integerForKey:UDKeySubredditFeedLayout];
     if (sSubredditFeedIconStyle < ApolloSubredditFeedIconStyleClassic ||
-        sSubredditFeedIconStyle > ApolloSubredditFeedIconStyleMonochrome) {
+        sSubredditFeedIconStyle > ApolloSubredditFeedIconStyleHoliday) {
         sSubredditFeedIconStyle = ApolloSubredditFeedIconStyleClassic;
         [standardDefaults setInteger:sSubredditFeedIconStyle forKey:UDKeySubredditFeedIconStyle];
     }

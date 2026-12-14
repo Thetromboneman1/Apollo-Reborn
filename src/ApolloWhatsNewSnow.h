@@ -9,6 +9,7 @@
 // the calls in ApolloWhatsNew.xm once 4.2.0 is no longer the current release.
 // The 4.2.1 Christmas sheet (ApolloWhatsNewChristmas) snows too, using the
 // snowfall and the snow caps from here, so keep this file until that one goes.
+// Keep ApolloSnow, which draws the snow here and for Holiday Snow.
 //
 // Same shape as ApolloWhatsNewHalloween (3.9.0 / 4.0.1): no hooks, settings or
 // global state. The overlays ignore touches and accessibility.

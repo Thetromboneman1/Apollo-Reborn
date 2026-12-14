@@ -22,6 +22,7 @@
 #import "ApolloLiquidGlassTabGesture.h"
 #import "ApolloSubredditSwitcherSheet.h"
 #import "ApolloTabBarStyle.h"
+#import "ApolloHolidayTabIcons.h"
 
 /// Helpers for the Posts and account tab long-press shortcuts in Liquid Glass.
 static char kApolloTabButtonSetupKey;
@@ -126,8 +127,10 @@ static UIImage *ApolloTemplateTabBarImage(UIImage *image) {
     return [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
+// Full-color icons that must not be templated: the profile avatar and Holiday Tab Icons.
 static BOOL ApolloTabBarItemUsesProfileAvatarIcon(UITabBarItem *item) {
-    return [objc_getAssociatedObject(item, @selector(apollo_profileTabAvatarIconActive)) boolValue];
+    return [objc_getAssociatedObject(item, @selector(apollo_profileTabAvatarIconActive)) boolValue] ||
+           ApolloHolidayTabIconsShowOnItem(item);
 }
 
 static void ApolloApplyAdaptiveTabBarAppearance(UITabBar *tabBar, NSString *reason) {
