@@ -189,6 +189,54 @@ NSArray<NSString *> *ApolloOfflineAuthorFullNames(NSDictionary *post, NSData * _
 NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double reset, double reserveFraction,
                                        NSTimeInterval minSpacing, NSTimeInterval fallback);
 
+// MARK: Account isolation
+//
+// A batch holds private account data (inbox, messages, Saved, the Home feed),
+// so each one is stamped with the account that downloaded it and only answers
+// while that same account is active. The stamp is "user:" + SHA-256 of the
+// lowercased username (the index never stores the name itself), or
+// ApolloOfflineSignedOutOwner for a download made while signed out (public
+// feeds only). A batch from another account, or with no stamp at all, stays on
+// disk but answers nothing.
+extern NSString *const ApolloOfflineSignedOutOwner;
+// The owner stamp for a signed-in username (case-insensitive), or nil for an
+// empty name.
+NSString * _Nullable ApolloOfflineOwnerForUsername(NSString * _Nullable username);
+// YES only when both are known and the same account.
+BOOL ApolloOfflineOwnerMatches(NSString * _Nullable libraryOwner, NSString * _Nullable activeOwner);
+
+// What a source says about the active account.
+typedef NS_ENUM(NSInteger, ApolloOfflineAccountState) {
+    ApolloOfflineAccountUnknown = 0,
+    ApolloOfflineAccountSignedOut,
+    ApolloOfflineAccountSignedIn,
+};
+
+// The owner stamp of the active account (and its username in `username`, nil
+// signed out), from AccountManager's live selection and the persisted mirror;
+// nil when it can't be told for sure. `liveAccountSeen`: the live selection has
+// named a signed-in account since launch.
+//   • A signed-in live selection wins: it changes before the mirror is written.
+//   • A live "signed out" is believed only when the mirror agrees, since it's
+//     also what AccountManager shows before it loads its accounts. Before any
+//     live account was seen the mirror's account is used instead; after, the
+//     disagreement is a sign-out or switch still being written: unknown.
+//   • An unreadable live selection falls back to a signed-in mirror only at
+//     launch (later the mirror may be stale); a signed-out mirror is believed.
+NSString * _Nullable ApolloOfflineResolveOwner(ApolloOfflineAccountState live, NSString * _Nullable liveName,
+                                               ApolloOfflineAccountState persisted, NSString * _Nullable persistedName,
+                                               BOOL liveAccountSeen, NSString * _Nullable * _Nullable username);
+
+// Whether a sent Reddit request was signed with the batch's pinned credential,
+// from what the transport finally sent: its host, Authorization and Cookie
+// headers, and the web-session account its URL's marker names (nil for none).
+//   • OAuth (`pinnedBearer`, no `webSessionUser`): that bearer on oauth.reddit.com, no web session.
+//   • Web session (`webSessionUser`): signed with that account's cookie.
+//   • Signed out (neither): no bearer, no cookie, no web session.
+BOOL ApolloOfflineReplySignedByPin(NSString * _Nullable pinnedBearer, NSString * _Nullable webSessionUser,
+                                   NSString * _Nullable sentHost, NSString * _Nullable sentAuthorization,
+                                   NSString * _Nullable sentCookie, NSString * _Nullable sentSessionAccount);
+
 #ifdef __cplusplus
 }
 #endif
@@ -205,7 +253,16 @@ NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double res
 - (instancetype)init NS_UNAVAILABLE;
 
 @property (nonatomic, readonly) NSURL *directory;
+// A batch is on disk (whoever it belongs to).
 @property (nonatomic, readonly) BOOL hasContent;
+// The account stamp of the batch on disk (nil for none or an unstamped one).
+@property (nonatomic, readonly, nullable) NSString *owner;
+// The account Apollo has active right now, set by ApolloOfflineMode.xm on
+// launch and on every account change (nil while it can't tell). Every lookup
+// below answers nothing unless this matches `owner`.
+@property (atomic, copy, nullable) NSString *activeOwner;
+// hasContent, and the batch belongs to the active account.
+@property (nonatomic, readonly) BOOL hasContentForActiveOwner;
 @property (nonatomic, readonly) NSUInteger postCount;
 @property (nonatomic, readonly) unsigned long long totalBytes;
 @property (nonatomic, readonly, nullable) NSDate *downloadedAt;
@@ -250,6 +307,10 @@ NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double res
 - (void)reload;
 // Deletes the library from disk.
 - (BOOL)removeAll:(NSError **)error;
+// Deletes a batch on disk that no account can ever be served: one saved
+// before account isolation (an older index version) or without an owner
+// stamp. YES when one was deleted. Called at launch.
+- (BOOL)removeUnownedBatch;
 
 @end
 
@@ -263,6 +324,9 @@ NSTimeInterval ApolloOfflineAPISpacing(double remaining, double used, double res
 
 @property (nonatomic, readonly) unsigned long long bytesWritten;
 @property (nonatomic, readonly) NSUInteger postCount;
+// The account this batch is for (see ApolloOfflineOwnerForUsername). Commit
+// refuses a batch without one.
+@property (nonatomic, copy, nullable) NSString *owner;
 
 - (BOOL)hasKey:(NSString *)key;
 - (BOOL)storeData:(NSData *)data contentType:(nullable NSString *)contentType forKey:(NSString *)key;

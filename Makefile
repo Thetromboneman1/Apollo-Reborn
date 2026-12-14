@@ -73,6 +73,9 @@ KSCRASH_FILES := \
 # ApolloInsetCardLists.xm must stay after ipad/ApolloPaneContent.xm so its ASTableView
 # constrainedSizeForNodeAtIndexPath: hook is outermost: PaneContent subtracts the safe
 # area from the width it gets, and a card's width already excludes it.
+# ApolloOfflineSessionHook.xm must stay first: its %ctor adds Offline Mode's URL
+# protocol to every NSURLSession as it's created, so it has to be installed
+# before any other module's %ctor builds a session.
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloOfflineSessionHook.xm \
     $(SRC_DIR)/ApolloClasses.m \
@@ -354,6 +357,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloOfflineMode.xm \
     $(SRC_DIR)/ApolloOfflinePages.xm \
     $(SRC_DIR)/ApolloHouston.xm \
+    $(SRC_DIR)/ApolloOfflineLibrary.m \
+    $(SRC_DIR)/ApolloOfflineDownloader.m \
+    $(SRC_DIR)/ApolloOfflineMode.xm \
+    $(SRC_DIR)/ApolloOfflinePages.xm \
     $(SRC_DIR)/ApolloRedgifsTokenRefresh.m \
     $(SRC_DIR)/ApolloSportsClipResolver.m \
     $(SRC_DIR)/ApolloSportsClips.xm \

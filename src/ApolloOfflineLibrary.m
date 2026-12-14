@@ -1,10 +1,13 @@
 #import "ApolloOfflineLibrary.h"
+#import <CommonCrypto/CommonDigest.h>
 
 // Foundation-only on purpose: tests/run_offline_library_tests.sh builds this
 // file for macOS. No UIKit, no ApolloLog.
 
 static NSString *const kApolloOfflineIndexName = @"index.json";
-static const NSInteger kApolloOfflineIndexVersion = 1;
+// 2: batches carry an "owner" (account isolation). Version 1 batches have no
+// owner, so they read as empty and are replaced by the next download.
+static const NSInteger kApolloOfflineIndexVersion = 2;
 
 // MARK: - Keys
 
@@ -684,6 +687,59 @@ static NSDictionary *ApolloOfflineReadIndex(NSURL *directory) {
     return index;
 }
 
+// MARK: - Account isolation
+
+NSString *const ApolloOfflineSignedOutOwner = @"signed-out";
+
+NSString *ApolloOfflineOwnerForUsername(NSString *username) {
+    NSString *normalized = [username stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString;
+    NSData *data = [normalized dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length == 0) return nil;
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *owner = [NSMutableString stringWithString:@"user:"];
+    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [owner appendFormat:@"%02x", digest[i]];
+    return owner;
+}
+
+NSString *ApolloOfflineResolveOwner(ApolloOfflineAccountState live, NSString *liveName,
+                                   ApolloOfflineAccountState persisted, NSString *persistedName,
+                                   BOOL liveAccountSeen, NSString **username) {
+    if (username) *username = nil;
+    if (live == ApolloOfflineAccountSignedIn && liveName.length > 0) {
+        if (username) *username = liveName;
+        return ApolloOfflineOwnerForUsername(liveName);
+    }
+    if (live == ApolloOfflineAccountSignedIn) live = ApolloOfflineAccountUnknown; // no name: can't tell who
+    if (persisted == ApolloOfflineAccountSignedOut) {
+        // Live signed-out and the mirror agree; or live can't be read and the
+        // mirror is confirmed empty.
+        return ApolloOfflineSignedOutOwner;
+    }
+    if (persisted == ApolloOfflineAccountSignedIn && persistedName.length > 0 && !liveAccountSeen) {
+        if (username) *username = persistedName;
+        return ApolloOfflineOwnerForUsername(persistedName);
+    }
+    return nil;
+}
+
+BOOL ApolloOfflineReplySignedByPin(NSString *pinnedBearer, NSString *webSessionUser, NSString *sentHost,
+                                   NSString *sentAuthorization, NSString *sentCookie, NSString *sentSessionAccount) {
+    if (webSessionUser.length > 0) {
+        return sentSessionAccount.length > 0 && [sentSessionAccount caseInsensitiveCompare:webSessionUser] == NSOrderedSame;
+    }
+    if (sentSessionAccount.length > 0) return NO; // a web session signed it
+    if (pinnedBearer.length > 0) {
+        return [sentHost.lowercaseString isEqualToString:@"oauth.reddit.com"] &&
+               [sentAuthorization isEqualToString:[@"Bearer " stringByAppendingString:pinnedBearer]];
+    }
+    return sentAuthorization.length == 0 && sentCookie.length == 0;
+}
+
+BOOL ApolloOfflineOwnerMatches(NSString *libraryOwner, NSString *activeOwner) {
+    return libraryOwner.length > 0 && activeOwner.length > 0 && [libraryOwner isEqualToString:activeOwner];
+}
+
 static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     if (![key hasPrefix:@"feed:"]) return nil;
     NSRange bar = [key rangeOfString:@"|"];
@@ -706,7 +762,11 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     // use, and lowercased username -> record.
     NSDictionary<NSString *, NSDictionary *> *_userRecords;
     NSDictionary<NSString *, NSDictionary *> *_userRecordsByName;
+    NSString *_owner;
+    NSString *_activeOwner;
 }
+
+@synthesize activeOwner = _activeOwner;
 
 + (NSURL *)defaultDirectory {
     NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
@@ -761,16 +821,21 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     _videoCount = [index[@"videos"] unsignedIntegerValue];
     _videoSeconds = [index[@"videoSeconds"] doubleValue];
     _pageCount = [index[@"pages"] unsignedIntegerValue];
+    _owner = [ApolloOfflineString(index[@"owner"]) copy];
     _userRecords = nil;
     _userRecordsByName = nil;
     [_lock unlock];
 }
 
+// The profile records, read with the ownership check under one lock: empty
+// for another account's batch. Every profile lookup goes through it.
 - (NSDictionary<NSString *, NSDictionary *> *)userRecords {
     [_lock lock];
+    BOOL owned = ApolloOfflineOwnerMatches(_owner, _activeOwner);
     NSDictionary *records = _userRecords;
     NSDictionary *entries = _entries;
     [_lock unlock];
+    if (!owned) return @{};
     if (records) return records;
     NSMutableDictionary<NSString *, NSDictionary *> *built = [NSMutableDictionary dictionary];
     for (NSString *key in entries) {
@@ -798,9 +863,9 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
 - (NSDictionary *)userRecordForProfileURL:(NSURL *)url {
     NSString *name = ApolloOfflineProfileUsernameForURL(url);
     if (!name) return nil;
-    [self userRecords];
+    if ([self userRecords].count == 0) return nil;
     [_lock lock];
-    NSDictionary *record = _userRecordsByName[name];
+    NSDictionary *record = ApolloOfflineOwnerMatches(_owner, _activeOwner) ? _userRecordsByName[name] : nil;
     [_lock unlock];
     return record;
 }
@@ -844,6 +909,36 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     return has;
 }
 
+- (NSString *)owner { [_lock lock]; NSString *v = _owner; [_lock unlock]; return v; }
+
+- (NSString *)activeOwner { [_lock lock]; NSString *v = _activeOwner; [_lock unlock]; return v; }
+
+- (void)setActiveOwner:(NSString *)activeOwner {
+    [_lock lock];
+    _activeOwner = [activeOwner copy];
+    [_lock unlock];
+}
+
+// A batch only answers for the account that downloaded it. Each lookup checks
+// that under the same lock as its read (ownedEntryForKey, userRecords).
+- (BOOL)hasContentForActiveOwner {
+    [_lock lock];
+    BOOL has = _entries.count > 0 && ApolloOfflineOwnerMatches(_owner, _activeOwner);
+    [_lock unlock];
+    return has;
+}
+
+// The entry for `key`, read together with the ownership check (one lock), so
+// an account switch can't slip between deciding to answer and reading what to
+// answer with. nil for another account's batch.
+- (NSDictionary *)ownedEntryForKey:(NSString *)key {
+    if (key.length == 0) return nil;
+    [_lock lock];
+    NSDictionary *entry = ApolloOfflineOwnerMatches(_owner, _activeOwner) ? ApolloOfflineDict(_entries[key]) : nil;
+    [_lock unlock];
+    return entry;
+}
+
 - (NSUInteger)postCount { [_lock lock]; NSUInteger v = _postCount; [_lock unlock]; return v; }
 - (unsigned long long)totalBytes { [_lock lock]; unsigned long long v = _totalBytes; [_lock unlock]; return v; }
 - (NSDate *)downloadedAt { [_lock lock]; NSDate *v = _downloadedAt; [_lock unlock]; return v; }
@@ -857,11 +952,8 @@ static NSString *ApolloOfflineFeedOfKey(NSString *key) {
     NSString *videoID = ApolloOfflineRedditVideoIDForURL(url);
     if (videoID) return [self fileURLForKey:ApolloOfflineVideoKey(videoID)];
     NSString *key = ApolloOfflineKeyForURL(url);
-    if (!key) return nil;
-    [_lock lock];
-    NSString *type = ApolloOfflineString(ApolloOfflineDict(_entries[key])[@"type"]);
-    [_lock unlock];
-    return [type hasPrefix:@"video/"] ? [self fileURLForKey:key] : nil;
+    NSDictionary *entry = [self ownedEntryForKey:key];
+    return [ApolloOfflineString(entry[@"type"]) hasPrefix:@"video/"] ? [self fileURLForEntry:entry] : nil;
 }
 
 - (NSData *)pageArchiveForURL:(NSURL *)url {
@@ -877,7 +969,8 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
     NSString *key = ApolloOfflinePageKey(url);
     if (!key) return NO;
     [_lock lock];
-    BOOL has = _entries[key] != nil || _entries[ApolloOfflineCardKey(key)] != nil;
+    BOOL has = ApolloOfflineOwnerMatches(_owner, _activeOwner) &&
+               (_entries[key] != nil || _entries[ApolloOfflineCardKey(key)] != nil);
     [_lock unlock];
     return has;
 }
@@ -898,10 +991,10 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 }
 
 - (NSURL *)fileURLForKey:(NSString *)key {
-    if (key.length == 0) return nil;
-    [_lock lock];
-    NSDictionary *entry = ApolloOfflineDict(_entries[key]);
-    [_lock unlock];
+    return [self fileURLForEntry:[self ownedEntryForKey:key]];
+}
+
+- (NSURL *)fileURLForEntry:(NSDictionary *)entry {
     NSString *file = ApolloOfflineString(entry[@"file"]);
     if (file.length == 0 || [file containsString:@"/"]) return nil;
     NSURL *url = [_directory URLByAppendingPathComponent:file isDirectory:NO];
@@ -924,15 +1017,14 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 - (BOOL)hasEntryForKey:(NSString *)key {
     if (key.length == 0) return NO;
     [_lock lock];
-    BOOL has = _entries[key] != nil || _cursors[key] != nil;
+    BOOL has = ApolloOfflineOwnerMatches(_owner, _activeOwner) && (_entries[key] != nil || _cursors[key] != nil);
     [_lock unlock];
     return has;
 }
 
+// Every read of a stored entry goes through the ownership check.
 - (NSData *)storedDataForKey:(NSString *)key contentType:(NSString **)contentType {
-    [_lock lock];
-    NSDictionary *entry = ApolloOfflineDict(_entries[key]);
-    [_lock unlock];
+    NSDictionary *entry = [self ownedEntryForKey:key];
     NSString *file = ApolloOfflineString(entry[@"file"]);
     if (file.length == 0 || [file containsString:@"/"]) return nil;
     if (contentType) *contentType = ApolloOfflineString(entry[@"type"]);
@@ -947,7 +1039,7 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
     // A cursor in the middle of a saved page: the posts after it, keeping the
     // page's own `after` so the chain continues into the next saved page.
     [_lock lock];
-    NSArray *cursor = _cursors[key];
+    NSArray *cursor = ApolloOfflineOwnerMatches(_owner, _activeOwner) ? _cursors[key] : nil;
     [_lock unlock];
     if (cursor.count != 2) return nil;
     NSData *page = [self storedDataForKey:cursor[0] contentType:contentType];
@@ -975,6 +1067,14 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
     data[@"dist"] = @(children.count);
     if (contentType) *contentType = @"application/json; charset=UTF-8";
     return [NSJSONSerialization dataWithJSONObject:listing options:0 error:nil];
+}
+
+- (BOOL)removeUnownedBatch {
+    NSURL *indexURL = [_directory URLByAppendingPathComponent:kApolloOfflineIndexName];
+    if (![NSFileManager.defaultManager fileExistsAtPath:indexURL.path]) return NO;
+    NSDictionary *index = ApolloOfflineReadIndex(_directory);
+    if (index && ApolloOfflineString(index[@"owner"]).length > 0) return NO;
+    return [self removeAll:nil];
 }
 
 - (BOOL)removeAll:(NSError **)error {
@@ -1112,9 +1212,17 @@ static NSString *ApolloOfflineCardKey(NSString *pageKey) {
 
 - (BOOL)commit:(NSError **)error {
     if (_finished) return NO;
+    if (_owner.length == 0) {
+        // A batch nobody owns could never be served; don't replace a good one with it.
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError
+                                            userInfo:@{ NSLocalizedDescriptionKey: @"The offline batch has no account." }];
+        [self discard];
+        return NO;
+    }
     _finished = YES;
     NSDictionary *index = @{
         @"version": @(kApolloOfflineIndexVersion),
+        @"owner": _owner,
         @"downloadedAt": @((long long)NSDate.date.timeIntervalSince1970),
         @"posts": @(_postCount),
         @"bytes": @(_bytesWritten),
