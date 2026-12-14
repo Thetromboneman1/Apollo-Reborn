@@ -79,6 +79,7 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
     ApolloOfflineCompletion _completion;
     ApolloOfflineLibraryWriter *_writer;
     BOOL _cancelled;
+    BOOL _accountChanged;
     NSError *_lastError;
     CFAbsoluteTime _lastAPICall;
     NSTimeInterval _apiGap;             // current gap between Reddit calls
@@ -127,6 +128,12 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
     dispatch_async(_queue, ^{
         if (self->_running) return;
         NSError *error = nil;
+        if (options.owner.length == 0) {
+            NSError *noOwner = [NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorAccountChanged
+                                               userInfo:@{ NSLocalizedDescriptionKey: @"Couldn't tell which account is signed in. Try again in a moment." }];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, 0, 0, noOwner); });
+            return;
+        }
         ApolloOfflineLibraryWriter *writer = [[ApolloOfflineLibraryWriter alloc] initWithLibraryDirectory:self->_directory error:&error];
         if (!writer) {
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, 0, 0, error); });
@@ -136,8 +143,10 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
         self->_options = options;
         self->_progress = [progress copy];
         self->_completion = [completion copy];
+        writer.owner = options.owner;
         self->_writer = writer;
         self->_cancelled = NO;
+        self->_accountChanged = NO;
         self->_lastError = nil;
         self->_lastAPICall = 0;
         self->_apiGap = options.apiSpacing;
@@ -152,7 +161,7 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
         self->_avatarAuthors = 0;
         self->_avatarImages = 0;
         self->_feedIndex = 0;
-        [self startFeed];
+        [self verifyIdentityThen:^{ [self startFeed]; }];
     });
 }
 
@@ -204,6 +213,10 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
     unsigned long long bytes = _writer.bytesWritten;
     BOOL committed = NO;
     NSError *finalError = error;
+    if (commit && [self ownerChanged]) {
+        commit = NO;
+        finalError = [self accountChangedError];
+    }
     if (commit) {
         NSError *commitError = nil;
         committed = [_writer commit:&commitError];
@@ -227,11 +240,75 @@ static BOOL ApolloOfflineIsSuccess(NSHTTPURLResponse *response, NSData *data, NS
     });
 }
 
-- (BOOL)stopIfCancelled {
-    if (!_cancelled) return NO;
-    [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorCancelled
-                                                    userInfo:@{ NSLocalizedDescriptionKey: @"Download cancelled." }]];
+// Asks the app whether the account that started this run is still active.
+// Once it isn't, the run is cancelled for good and reports why.
+- (BOOL)ownerChanged {
+    if (_accountChanged) return YES;
+    BOOL (^check)(void) = _options.ownerIsActive;
+    if (!check || check()) return NO;
+    _accountChanged = YES;
+    _cancelled = YES;
     return YES;
+}
+
+- (NSError *)accountChangedError {
+    return [NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorAccountChanged
+                           userInfo:@{ NSLocalizedDescriptionKey: @"The account changed, so this download was discarded." }];
+}
+
+- (BOOL)stopIfCancelled {
+    [self ownerChanged];
+    if (!_cancelled) return NO;
+    [self finishWithCommit:NO error:_accountChanged ? [self accountChangedError]
+                                   : [NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorCancelled
+                                                     userInfo:@{ NSLocalizedDescriptionKey: @"Download cancelled." }]];
+    return YES;
+}
+
+// MARK: - Identity
+
+// The username a /api/v1/me (or /api/me, { "kind": "t2", "data": ... }) reply names.
+static NSString *ApolloOfflineIdentityName(NSData *data) {
+    id root = data.length > 0 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSDictionary *dict = ApolloOfflineDictValue(root);
+    id name = dict[@"name"];
+    if (![name isKindOfClass:[NSString class]]) name = ApolloOfflineDictValue(dict[@"data"])[@"name"];
+    return [name isKindOfClass:[NSString class]] && [name length] > 0 ? name : nil;
+}
+
+// Asks Reddit who the reads are signed in as and goes on only if it's the
+// batch's owner. Run before the first read and again before committing, so a
+// batch can't hold another account's data even if the credential on the wire
+// isn't the one the app thinks is active.
+- (void)verifyIdentityThen:(dispatch_block_t)then {
+    NSString *path = _options.identityPath;
+    if (path.length == 0) {
+        then();
+        return;
+    }
+    [self fetchAPI:path query:@[] completion:^(__unused NSURLRequest *request, NSData *data, NSHTTPURLResponse *response, NSError *error) {
+        if ([self stopIfCancelled]) return;
+        NSString *name = ApolloOfflineIsSuccess(response, data, error) ? ApolloOfflineIdentityName(data) : nil;
+        if (!name) {
+            if (error) self->_lastError = error;
+            // A 401 is a sign-in Reddit no longer takes (an expired token):
+            // Apollo refreshes it on its own next request.
+            NSString *message = response.statusCode == 401
+                ? @"Reddit didn't accept this account's sign-in, so nothing was saved. Open your Home feed once, then try again."
+                : @"Couldn't confirm which account Reddit is signed in as, so nothing was saved. Try again in a moment.";
+            NSMutableDictionary *info = [@{ NSLocalizedDescriptionKey: message } mutableCopy];
+            if (error) info[NSUnderlyingErrorKey] = error;
+            [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorIdentityUnconfirmed userInfo:info]];
+            return;
+        }
+        if (!ApolloOfflineOwnerMatches(ApolloOfflineOwnerForUsername(name), self->_options.owner)) {
+            self->_accountChanged = YES;
+            self->_cancelled = YES;
+            [self finishWithCommit:NO error:[self accountChangedError]];
+            return;
+        }
+        then();
+    }];
 }
 
 // MARK: - Transport
@@ -246,14 +323,28 @@ static double ApolloOfflineHeaderNumber(NSHTTPURLResponse *response, NSString *n
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     NSTimeInterval wait = MAX(0, _apiGap - (now - _lastAPICall));
     _lastAPICall = now + wait;
-    NSURLRequest *request = _requestBuilder(path, query);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), _queue, ^{
-        if (self->_cancelled) {
-            completion(request, nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+        // The request is built (and signed for the active account) only once
+        // it's due and the starting account is confirmed still active.
+        if ([self ownerChanged] || self->_cancelled) {
+            completion(nil, nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
             return;
         }
+        NSURLRequest *request = self->_requestBuilder(path, query);
         self->_fetcher(request, ^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
             dispatch_async(self->_queue, ^{
+                // The fetcher found the reply was signed by another account
+                // (or none): it ends the run like a switch does.
+                if ([error.domain isEqualToString:ApolloOfflineErrorDomain] && error.code == ApolloOfflineErrorAccountChanged) {
+                    self->_accountChanged = YES;
+                    self->_cancelled = YES;
+                }
+                // A reply that lands after an account switch may belong to the
+                // new account: drop it (the run is already discarded).
+                if ([self ownerChanged]) {
+                    completion(request, nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
+                    return;
+                }
                 if (response) {
                     ApolloOfflineDownloadOptions *options = self->_options;
                     self->_apiGap = ApolloOfflineAPISpacing(ApolloOfflineHeaderNumber(response, @"x-ratelimit-remaining"),
@@ -308,7 +399,7 @@ static double ApolloOfflineHeaderNumber(NSHTTPURLResponse *response, NSString *n
             if (_lastError) info[NSUnderlyingErrorKey] = _lastError;
             [self finishWithCommit:NO error:[NSError errorWithDomain:ApolloOfflineErrorDomain code:ApolloOfflineErrorNothingDownloaded userInfo:info]];
         } else {
-            [self finishWithCommit:YES error:nil];
+            [self verifyIdentityThen:^{ [self finishWithCommit:YES error:nil]; }];
         }
         return;
     }

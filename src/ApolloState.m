@@ -7,6 +7,8 @@ NSString *sImgurClientId = nil;
 NSString *sImageChestAPIToken = nil;
 NSString *sRedirectURI = nil;
 NSString *sUserAgent = nil;
+BOOL sSendRedditDeviceID = NO;
+BOOL sKeepRedditCookies = NO;
 NSString *sRandomSubredditsSource = nil;
 NSString *sRandNsfwSubredditsSource = nil;
 NSString *sTrendingSubredditsSource = nil;
@@ -15,6 +17,9 @@ NSString *sRecentlyVisitedSubredditsLimit = @"5";
 
 BOOL sBlockAnnouncements = NO;
 BOOL sAutomaticBackupsEnabled = NO;
+BOOL sHolidaySnowfallEnabled = NO;
+BOOL sHolidaySnowCapEnabled = NO;
+BOOL sHolidayTabIconsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
 BOOL sICloudReadStateSyncEnabled = NO;
@@ -92,6 +97,8 @@ BOOL sDuoTabletopVideoEnabled = NO;
 BOOL sDuoFeedSidebarEnabled = NO;
 NSInteger sDuoFeedSidebarStyle = ApolloDuoFeedSidebarStyleStandard;
 NSInteger sDuoFeedSidebarContent = 0;
+NSInteger sDuoLandscapeLayout = 0;
+BOOL sDuoPostLinksLoadAutomatically = YES;
 BOOL sSubredditSwitcherSheetEnabled = NO;
 BOOL sKeepSearchBarInPlace = NO;
 BOOL sShowFeedSearchBar = YES;
@@ -115,6 +122,9 @@ void ApolloLoadSearchBarPreferences(NSDictionary *persistentDomain) {
     sSearchBarModeExplicit = mode != nil;
     sSearchBarMode = ApolloValidatedSearchBarMode([mode respondsToSelector:@selector(integerValue)]
         ? [mode integerValue] : ApolloSearchBarModeOn);
+    // The search bar code reads sSearchBarMode alone (upstream #1899), so an
+    // old backup's per-screen choice carries over through the feed's setting.
+    if (!sSearchBarModeExplicit) sSearchBarMode = ApolloSearchBarModeForComments(NO);
 }
 
 ApolloSearchBarMode ApolloSearchBarModeForComments(BOOL comments) {
@@ -150,8 +160,6 @@ NSInteger sSubredditFeedLayout = ApolloSubredditFeedLayoutRows;
 BOOL sPerAccountFavoritesEnabled = NO;
 BOOL sSortFavoritesAlphabetically = NO;
 BOOL sConfirmFavoriteToggle = NO;
-BOOL sShowHiddenPostsInSubreddits = NO;
-BOOL sShowHiddenPostsRememberPerSubreddit = NO;
 BOOL sHideSubredditListDescriptions = NO;
 BOOL sHideMultiredditDescriptions = NO;
 BOOL sEnableFlairColors = NO;
@@ -234,11 +242,13 @@ NSArray<NSString *> *sTranslationSkipLanguages = nil;
 BOOL sAppleTranslateSheet = NO;
 
 BOOL sWebJSONEnabled = NO;
+BOOL sSuspensionBannerEnabled = YES;
 BOOL sReduceRateLimiting = NO;
 NSInteger sReduceRateLimitingPauseAt = 70;
 BOOL sRateLimitWarnings = NO;
 BOOL sRateLimitMeter = NO;
 BOOL sKeylessRouteUpdates = YES;
+BOOL sHoustonEnabled = NO;
 BOOL sPollsFeatureEnabled = NO;
 NSInteger sPollOptionAlignment = ApolloPollOptionAlignmentCenter;
 NSString *sWebSessionCookieHeader = nil;
@@ -253,6 +263,9 @@ BOOL sPiPStartHidden = NO;
 BOOL sPiPSkipButtons = NO;
 NSInteger sPiPSkipSeconds = 10;
 BOOL sPiPProgressBar = NO;
+NSInteger sPiPSoundConflict = 2; // ApolloPiPSoundConflictClosePiP
+NSInteger sPiPUnmuteOnOpen = 2;  // ApolloPiPUnmuteOnOpenNever
+BOOL sPiPReturnToPost = YES;
 
 NSInteger sNSFWBlurOverride = 0;
 BOOL sTagFilterEnabled = NO;
@@ -263,6 +276,7 @@ NSDictionary<NSString *, NSDictionary *> *sTagFilterSubredditOverrides = nil;
 
 NSDictionary<NSString *, NSDictionary *> *sPostFilterSubreddits = nil;
 NSArray<NSString *> *sPostFilterNameSubstrings = nil;
+BOOL sFilterListsSortAlphabetically = YES;
 
 float ApolloSanitizedHoldSpeed(float value) {
     // The exact speeds offered by the picker (mirrors the video player's menu,

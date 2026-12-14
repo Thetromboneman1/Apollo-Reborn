@@ -291,6 +291,12 @@ static CGFloat FGCountReservedWidth(UIView *field) {
     label.frame = CGRectMake(round(right - size.width),
                              round((CGRectGetHeight(self.bounds) - size.height) / 2.0),
                              size.width, size.height);
+    // UIKit fades the field's own views as the bar scrolls away, but not the
+    // count. Follow the text, not the magnifier: at accessibility text sizes
+    // UIKit hides the magnifier whenever the field has text.
+    UIView *text = self.textInputView;
+    CGFloat alpha = text ? text.alpha : 1.0;
+    if (label.alpha != alpha) label.alpha = alpha;
 }
 
 %end
@@ -710,7 +716,7 @@ static NSArray<UIView *> *FGCustomViews(NSArray<UIBarButtonItem *> *items) {
 - (void)didDismissSearchController:(UISearchController *)searchController {
     // A push deactivates the search UI too; the search comes back with the screen.
     if (self.transitioning || !self.commentsVC) return;
-    ApolloNativeFeedSearchFindDismissed(self.commentsVC);
+    ApolloNativeFeedSearchEndIdleFindSearch(self.commentsVC);
 }
 
 // MARK: - Highlight bookkeeping
@@ -813,7 +819,8 @@ void ApolloFindInCommentsGlassViewWillAppear(UIViewController *vc) {
         if (bar && ![bar.text isEqualToString:field.text]) bar.text = field.text;
         [bridge installNavigator];
         [bridge updateNavigator];
-    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL)) {
+    } else if (bridge.navigatorInstalled && !FGReadMatchState(vc, NULL, NULL) && !vc.navigationItem.searchController.active) {
+        // A cancelled forward swipe leaves an empty search open: keep its navigator.
         [bridge removeNavigator];
     }
 }
@@ -936,9 +943,12 @@ void ApolloFindInCommentsGlassApolloFieldFocusRequested(UIViewController *vc) {
 // runs its dock-to-keyboard presentation without going through the delegate.
 // With the native bar attached, route it to the palette instead.
 - (void)searchCommentsKeyCommandSelected {
+    // Search Bars Off: the shortcut gets a Find search, as the menu row does.
+    ApolloNativeFeedSearchAttachFindSearch(self);
     ApolloFindInCommentsGlassBridge *bridge = FGBridge(self, NO);
     if (bridge && self.navigationItem.searchController) {
         [bridge beginSearch];
+        ApolloNativeFeedSearchEndIdleFindSearch(self);
         return;
     }
     %orig;

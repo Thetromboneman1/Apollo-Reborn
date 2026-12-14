@@ -8,6 +8,10 @@ static NSString *const UDKeySettingsTabShortcuts = @"SettingsTabShortcuts";
 // 4 existing installation. The preset records a starting point, never a policy.
 static NSString *const UDKeySetupAssistantState = @"ApolloRebornSetupAssistantState";
 static NSString *const UDKeySetupPreset = @"ApolloRebornSetupPreset";
+// Identifiers of the new settings (ApolloNewSettings.m) whose row the user has
+// tapped, or that were already there on a new install. Not registered: absent
+// until the first launch with the list.
+static NSString *const UDKeyNewSettingsSeen = @"ApolloRebornNewSettingsSeen";
 // Optional iOS 27 Siri framework's preference; default OFF. The actor owns
 // state, with no duplicate BOOL mirror (Shortcuts can change it out of UI).
 static NSString *const UDKeySiriContentIndexing = @"ApolloSiriContentEnabled";
@@ -57,6 +61,19 @@ static NSString *const UDKeyGroupUnlockFlagsStamp = @"ApolloRebornGroupUnlockFla
 // KSCrash handlers install once per process, so flipping this takes effect on
 // the next launch (the settings row says so).
 static NSString *const UDKeyCrashCaptureEnabled = @"CrashCaptureEnabled";
+// Reddit Tracking (src/ApolloRedditTracking.h, Settings > Apollo Reborn >
+// Privacy > Reddit Tracking). Both default OFF, which is the private choice.
+// ON sends this phone's vendor ID as `device_id` when Apollo asks Reddit for a
+// logged-out token (what Apollo always did); OFF sends Reddit's documented
+// opt-out value instead.
+static NSString *const UDKeySendRedditDeviceID = @"SendRedditDeviceID";
+// ON lets Reddit requests that sign in as an account keep using the app-wide
+// cookie jar (the old behaviour); OFF keeps Reddit's visitor cookies off them.
+static NSString *const UDKeyKeepRedditCookies = @"KeepRedditCookies";
+// The Safari user agent the screen's User Agent row wrote into UDKeyUserAgent
+// (NSString), kept so launch can rewrite it for a new iOS version. Absent when
+// Safari isn't the choice; ignored once UDKeyUserAgent holds anything else.
+static NSString *const UDKeyUserAgentSafariPreset = @"UserAgentSafariPreset";
 // Report IDs (NSArray<NSNumber>) the relaunch prompt has already been shown
 // for. A "Not Now" must never re-nag on every launch of a persistently
 // crashing build; the pending report stays reachable under Settings instead.
@@ -122,7 +139,7 @@ static NSString *const UDKeyConfirmFavoriteToggle = @"ConfirmFavoriteToggle";
 // Keep hidden posts in single-subreddit feeds (adds show=all to their
 // listings). Default OFF. See ApolloShowHiddenPostsHooks.xm.
 static NSString *const UDKeyShowHiddenPostsInSubreddits = @"ShowHiddenPostsInSubreddits";
-// Keep a subreddit's ••• Show/Hide Hidden Posts choice after the app quits.
+// Keep a subreddit's ••• Show Hidden Posts choice after the app quits.
 // Default OFF: a choice lasts until the app quits.
 static NSString *const UDKeyShowHiddenPostsRememberPerSubreddit = @"ShowHiddenPostsRememberPerSubreddit";
 // Saved ••• choices: lowercased subreddit name -> @YES/@NO. Reset Subreddit
@@ -400,10 +417,8 @@ static NSString *const UDKeyShowFindInCommentsBar = @"ShowFindInCommentsBar";
 // iPhone Duo: a Reply button in the side rail on threads, running the ••• menu's
 // own Reply (ApolloDuoSplitView.xm). Default YES.
 static NSString *const UDKeyDuoRailReplyButton = @"DuoRailReplyButton";
-// Liquid Glass, iOS 26+. The feed's search bar and a thread's Find in Comments
-// bar: ApolloSearchBarMode (On, Hidden until pulled down at the top, Off). Off
-// keeps no search on the screen; the thread's ••• Find in Comments still opens
-// one. Default On. See ApolloSearchNativeBar.xm.
+// Liquid Glass, iOS 26+. ApolloSearchBarMode for the feed's search bar and Find
+// in Comments. Default On. See ApolloSearchNativeBar.xm.
 static NSString *const UDKeySearchBarMode = @"SearchBarMode";
 // iPad only, Liquid Glass only. When ON, forces the iOS 26 floating tab bar to
 // dock at the BOTTOM (classic tab bar) instead of the top-center pill, which on
@@ -431,6 +446,12 @@ static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
 // changing it requires relaunch and never mutates the active appearance.
 static NSString *const UDKeyLiquidGlassEnabled = @"LiquidGlassEnabled";
+// Interface > Special: light snowfall over the whole app, and a snow cap on the
+// tab bar. Separate toggles, both default OFF. See ApolloHolidaySnow.xm.
+static NSString *const UDKeyHolidaySnowfallEnabled = @"HolidaySnowfallEnabled";
+static NSString *const UDKeyHolidaySnowCapEnabled = @"HolidaySnowCapEnabled";
+// Interface > Special: festive tab bar icons. Default OFF. See ApolloHolidayTabIcons.xm.
+static NSString *const UDKeyHolidayTabIconsEnabled = @"HolidayTabIconsEnabled";
 // Liquid Glass only. When ON, tab-bar swipe navigates back/forward instead of
 // dragging to switch tabs (an either/or; needs a relaunch to apply). Opt-in;
 // default OFF via registerDefaults. See ApolloLiquidGlass.xm.
@@ -459,6 +480,21 @@ static NSString *const UDKeyDuoFeedSidebarStyle = @"DuoFeedSidebarStyle";
 // What the feed sidebar lists under Subreddits: ApolloDuoFeedSidebarContent
 // (0 = Favorites, default; 1 = Multireddits; 2 = Both).
 static NSString *const UDKeyDuoFeedSidebarContent = @"DuoFeedSidebarContent";
+// Duo's flat landscape Posts layout: 0 = Feed & Comments (default; the feed
+// column beside the open thread), 1 = Post & Comments (posts open full width
+// beside the sidebar; with Split View on, a post's media or link stands beside
+// its comments).
+static NSString *const UDKeyDuoLandscapeLayout = @"DuoLandscapePostsLayout";
+// Post & Comments: the left column's share (0–1) of the display beside a
+// post's comments, saved when its divider is released. Unset or invalid
+// means 0.5. See ApolloDuoSplitDivider.
+static NSString *const UDKeyDuoPostContentShare = @"DuoPostContentShare";
+// Post & Comments: YES (default) loads a link post's page in the left column as
+// the post opens; NO shows its headline and preview picture until tapped.
+static NSString *const UDKeyDuoPostLinksLoadAutomatically = @"DuoPostLinksLoadAutomatically";
+// Apollo's own Settings > General > Safari > Always Use Reader Mode, which
+// Post & Comments' link column also follows and mirrors on the iPhone Duo page.
+static NSString *const UDKeyAlwaysUseReaderMode = @"AlwaysUseReaderMode";
 // Subreddit quick-switcher (feed title tap, Posts tab long press): YES = the
 // tweak's Modern search sheet (default on Duo), NO = Apollo's Classic inline popup
 // (default elsewhere; it doesn't carry over a Duo unfold).
@@ -668,6 +704,18 @@ static NSString *const UDKeyPictureInPictureSkipSeconds = @"PictureInPictureSkip
 static NSString *const UDKeyPictureInPictureProgressBar = @"PictureInPictureProgressBar";
 // 0–3 = fixed corner (TL/TR/BL/BR), 4 = remember last position (ApolloPiPStartPosition).
 static NSString *const UDKeyPictureInPictureStartPosition = @"PictureInPictureStartPosition";
+// What the in-app PiP card does when another video gets sound (ApolloPiPSoundConflict):
+// 0 = PiP keeps sound, 1 = the other video takes the sound, 2 = close PiP (default,
+// the pre-setting behaviour). Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureSoundConflict = @"PictureInPictureSoundConflict";
+// Whether the in-app PiP card unmutes the video as it opens (ApolloPiPUnmuteOnOpen):
+// 0 = always, 1 = only when the user opened it explicitly, 2 = never (default).
+// Out-of-range falls back to 2.
+static NSString *const UDKeyPictureInPictureUnmuteOnOpen = @"PictureInPictureUnmuteOnOpen";
+// Whether the in-app PiP card returns the video to its post when the post
+// scrolls back on screen. Default YES (today's behaviour); when NO the card
+// keeps playing until closed.
+static NSString *const UDKeyPictureInPictureReturnToPost = @"PictureInPictureReturnToPost";
 // Internal (no settings UI): persisted floating-card geometry. The resting
 // position is a normalized center (fraction of window bounds) so it survives
 // rotation and differing video aspect ratios. The size is stored as an AREA
@@ -704,15 +752,22 @@ static NSString *const UDKeyNSFWBlurOverride = @"NSFWBlurOverride";
 // Post filters (Reborn) — device-wide content filters layered onto Apollo's
 // native Filters & Blocks screen. Independent of Apollo's account-synced filter
 // prefs (filteredSubreddits / blockedUsers) and of the Tag Filters feature above.
+// Read and written only through ApolloPostFilterStore, which keeps entries the
+// way the user typed them and hands the feed a lowercased copy to match against.
 // Per-subreddit rules: dictionary keyed by lowercased subreddit name. Each value
 // is a dictionary with optional keys:
-//   "keywords" -> NSArray<NSString *>  (lowercased; hide posts whose title/link contains any)
-//   "flairs"   -> NSArray<NSString *>  (lowercased; hide posts whose flair label equals any)
+//   "name"     -> NSString             (the subreddit as typed, when it has capitals)
+//   "keywords" -> NSArray<NSString *>  (hide posts whose title/link contains any)
+//   "flairs"   -> NSArray<NSString *>  (hide posts whose flair label equals any)
 static NSString *const UDKeyPostFilterSubreddits = @"PostFilterSubreddits";
-// Subreddit-name substrings: NSArray<NSString *> (lowercased). Hide any subreddit
-// whose name CONTAINS one of these substrings — both posts in feeds and the
-// subreddit's own search suggestions (e.g. "circlejerk" hides r/carscirclejerk).
+// Subreddit-name words: NSArray<NSString *>. Hide any subreddit whose name
+// CONTAINS one of these — both posts in feeds and the subreddit's own search
+// suggestions (e.g. "circlejerk" hides r/carscirclejerk).
 static NSString *const UDKeyPostFilterNameSubstrings = @"PostFilterNameSubstrings";
+// Filters & Blocks: show Apollo's own three lists (keywords, filtered
+// subreddits, blocked users) A-Z instead of in Apollo's order. Display only;
+// nothing is reordered in storage. Default YES. Our own lists are always A-Z.
+static NSString *const UDKeyFilterListsSortAlphabetically = @"FilterListsSortAlphabetically";
 
 // Web JSON spike (see ApolloWebJSON.m). Master switch for re-pointing
 // whitelisted listing reads at cookie-authenticated www.reddit.com JSON.
@@ -750,11 +805,23 @@ static NSString *const UDKeyReduceRateLimitingOffered = @"ReduceRateLimitingOffe
 // from Reddit's own answers, kept so the red banner can say why before the
 // first one arrives. Not user-facing.
 static NSString *const UDKeyAccountSuspensions = @"AccountSuspensions";
+// What is remembered about each suspended account's red banner
+// (ApolloAccountSuspension.m): lowercased username -> when it last went up and
+// what was chosen from its menu (Remind Me in a Week, Don't Remind Me Again).
+// Kept so a fresh launch doesn't show the same banner again. Not user-facing.
+static NSString *const UDKeyAccountSuspensionReminders = @"AccountSuspensionReminders";
+// Suspension Banner (Accounts & API Keys): the red banner that says Reddit has
+// suspended the account in use (ApolloSuspensionBanner.m). Default YES.
+static NSString *const UDKeySuspensionBannerEnabled = @"SuspensionBannerEnabled";
 // Use Route Updates (ApolloWebJSONRouteUpdates.m). While API-Key-Free Mode is
 // on, fetch keyless-routes.json from the repository so maintainers can change
 // which reddit.com routes blocked API-key-free reads take without a release.
 // Off uses only the routes built into the tweak. Default YES.
 static NSString *const UDKeyKeylessRouteUpdates = @"KeylessRouteUpdates";
+// Use GraphQL (Beta), under Accounts & API Keys → Routes: Houston answers
+// API-key-free accounts' /api/info.json lookups from Reddit's GraphQL API,
+// falling back to the usual route (ApolloHouston.h). Default NO.
+static NSString *const UDKeyHoustonEnabled = @"HoustonEnabled";
 // Reddit's modern web Chat, for API-key and API-key-free accounts alike. Off
 // means Apollo's own Direct Chat, which needs Reddit API credentials.
 static NSString *const UDKeyUseModernRedditChat = @"UseModernRedditChat";
@@ -788,6 +855,9 @@ static NSString *const UDKeyChatMessagesUnreadOnly = @"ChatMessagesUnreadOnly";
 // of UDKeyWebJSONEnabled: turning polls on does NOT reroute the request
 // pipeline; it only unlocks the poll tap handler and the compose "Poll" type.
 static NSString *const UDKeyPollsEnabled = @"PollsEnabled";
+// Set once the user answers the one-time "Vote in Apollo?" prompt that
+// ApolloPollVoting.xm shows on an open poll while Polls is off.
+static NSString *const UDKeyPollsInAppOfferAnswered = @"PollsInAppOfferAnswered";
 // Horizontal alignment of poll option text (ApolloPollOptionAlignment).
 // Default Center (0).
 static NSString *const UDKeyPollOptionAlignment = @"PollOptionAlignment";

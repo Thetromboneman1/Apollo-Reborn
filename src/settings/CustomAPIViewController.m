@@ -7,7 +7,6 @@
 #import "settings/ApolloSetupAssistant.h"
 #import "ApolloSignInSplash.h"
 #import "ApolloSpelling.h"
-#import "ApolloShowHiddenPosts.h"
 #import "settings/ApolloSiriSettingsViewController.h"
 #import "ApolloCommon.h"
 #import "ApolloAppIcon.h"
@@ -34,6 +33,7 @@
 #import "ApolloWebSessionStore.h"
 #import "ApolloRateLimitMeter.h"
 #import "settings/ApolloRateLimitSettingsViewController.h"
+#import "ApolloSuspensionBanner.h"
 #import "ApolloWebJSONRouteUpdates.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "ApolloKagiSearch.h"         // Kagi Session Link (Search tab's Kagi mode)
@@ -44,6 +44,8 @@
 #import "ApolloICloudReadState.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
+#import "ApolloHolidaySnow.h"
+#import "ApolloHolidayTabIcons.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -63,7 +65,6 @@
 #import "ApolloSubredditInfoCache.h"
 #import "ApolloBannedProfile.h"
 #import "ApolloProfileSocialLinks.h"
-#import "ApolloWhatsNew.h"           // ApolloWhatsNewPresentForDebug() — TEMPORARY debug row
 #import "UserDefaultConstants.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
@@ -85,6 +86,7 @@
 #import "settings/ApolloReportViewController.h"
 #import "crash/ApolloCrashManager.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
@@ -559,6 +561,13 @@ static CGFloat ApolloFeedShortcutsPreviewSideBySideCenterOffset(ApolloFeedShortc
 
 static BOOL ApolloInterfaceSupportsPhoneTabBarControls(void) {
     return ApolloDuoCurrentMode() == ApolloDuoModePhone && !ApolloDuoRailHasVisibleSideBar();
+}
+
+// iPad tabs at the top sit above the header and only hide with it, so Hide
+// Style has nothing to move there.
+static BOOL ApolloInterfaceIPadTabsAtTop(void) {
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad && IsLiquidGlass() &&
+        !sIPadTabBarBottom && !ApolloPaneLayoutActive();
 }
 
 static BOOL ApolloInterfaceSupportsBarScrollSettings(void) {
@@ -1492,18 +1501,7 @@ typedef NS_ENUM(NSInteger, Tag) {
     backend.iconSystemName    = @"bell.badge.fill";              backend.iconTileColor    = [UIColor systemRedColor];
     flex.iconSystemName       = @"ant.fill";                     flex.iconTileColor       = [UIColor systemGrayColor];
     exportLogs.iconSystemName = @"square.and.arrow.up.on.square.fill"; exportLogs.iconTileColor = [UIColor systemGrayColor];
-    // TEMPORARY dev-only: presents the What's New sheet on demand, bypassing
-    // gating (never touches UDKeyLastSeenWhatsNewVersion, so it's safe to tap
-    // repeatedly). Remove this row and ApolloWhatsNewPresentForDebug() once the
-    // gated flow has shipped and this is no longer needed for testing.
-    ApolloSettingsRow *whatsNewDebug =
-        [ApolloSettingsRow buttonRowWithID:@"adv.whatsNewDebug"
-                                     title:@"🔧 What's New Debug"
-                                    action:^{ ApolloWhatsNewPresentForDebug(); }];
-    whatsNewDebug.visible = ^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyEnableFLEX]; };
-
     loginPersistenceDebug.iconSystemName = @"wrench.and.screwdriver.fill"; loginPersistenceDebug.iconTileColor = [UIColor systemGrayColor];
-    whatsNewDebug.iconSystemName = @"sparkles"; whatsNewDebug.iconTileColor = [UIColor systemGrayColor];
 
     ApolloSettingsRow *iPadWelcomeDebug =
         [ApolloSettingsRow buttonRowWithID:@"adv.iPadWelcomeDebug"
@@ -1518,7 +1516,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     return [ApolloSettingsSection sectionWithTitle:@"Advanced"
                                             footer:@"Notification backend, developer tools and diagnostics."
-                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, whatsNewDebug, iPadWelcomeDebug ]];
+                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, iPadWelcomeDebug ]];
 }
 
 - (ApolloSettingsSection *)buildDataSection {
@@ -2001,6 +1999,27 @@ typedef NS_ENUM(NSInteger, Tag) {
                                               rows:@[ webJSON, webSessionLogin, rateLimit, routeStatus, modernChat, modernModmail ]];
 }
 
+// Reddit's red bar for a suspended account, as Apollo's banner
+// (ApolloSuspensionBanner.h). App-wide and shown whatever way the account
+// signs in, so it has a section of its own rather than a place among the
+// API-Key-Free rows. The same detail-carrying switch cell as this screen's
+// other switches.
+- (ApolloSettingsSection *)buildAPIKeysSuspensionSection {
+    __weak typeof(self) weakSelf = self;
+    ApolloSettingsRow *banner =
+        [ApolloSettingsRow customRowWithID:@"api.suspensionBanner"
+                                      cell:^UITableViewCell *(__unused UITableView *tableView, __unused ApolloSettingsRow *row) {
+            return [weakSelf switchCellWithIdentifier:@"Cell_API_SuspensionBanner"
+                                                label:@"Suspension Banner"
+                                               detail:@"Shows a red banner when Reddit has suspended your account. Tap its ••• for fewer reminders."
+                                                   on:sSuspensionBannerEnabled
+                                               action:@selector(suspensionBannerSwitchToggled:)]
+                ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        }
+                                  onSelect:nil];
+    return [ApolloSettingsSection sectionWithTitle:@"Suspended Accounts" footer:nil rows:@[ banner ]];
+}
+
 - (ApolloSettingsSection *)buildAPIKeysExtrasSection {
     __weak typeof(self) weakSelf = self;
 
@@ -2344,11 +2363,6 @@ typedef NS_ENUM(NSInteger, Tag) {
                                       isOn:^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyHideTabBarTitles]; }
                                   onToggle:^(UISwitch *sender) { [weakSelf iconOnlyTabBarSwitchToggled:sender]; }];
 
-    // iPad horizontal bars deliberately preserve labels in both positions.
-    iconOnlyTabBar.visible = ^BOOL {
-        return !(IsLiquidGlass() && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-    };
-
     // Icon-Only already hides every tab label. Hide the narrower profile-only
     // option while it is active, then reinsert it with its remembered value.
     ApolloSettingsRow *hideUsernameTab =
@@ -2388,7 +2402,7 @@ typedef NS_ENUM(NSInteger, Tag) {
             return cell;
         } onSelect:nil];
     hideStyle.visible = ^BOOL {
-        return ApolloInterfaceSupportsBarScrollSettings() &&
+        return ApolloInterfaceSupportsBarScrollSettings() && !ApolloInterfaceIPadTabsAtTop() &&
             ApolloSupportsNativeTabBarScrollBehavior() && ApolloTabBarHideBarsEnabled();
     };
 
@@ -2448,6 +2462,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                     [NSUserDefaults.standardUserDefaults setBool:sIPadTabBarBottom forKey:UDKeyIPadTabBarBottom];
                     [NSNotificationCenter.defaultCenter postNotificationName:ApolloIPadTabBarBottomChangedNotification object:nil];
                     [weakSelf reloadRowWithID:@"gen.iPadTabBarBottom"];
+                    [weakSelf visibilityDidChange];
                 });
         }];
     iPadTabBarBottom.visible = ^BOOL {
@@ -2520,6 +2535,29 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Unread Badges"
                                             footer:footer
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
+}
+
+// Interface → Special: seasonal extras, off by default.
+- (ApolloSettingsSection *)buildInterfaceSpecialSection {
+    ApolloSettingsRow *snowfall =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
+                                     title:@"Snowfall"
+                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    ApolloSettingsRow *cap =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
+                                     title:@"Snow on Tab Bar"
+                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
+    ApolloSettingsRow *tabIcons =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidayTabIcons"
+                                     title:@"Holiday Tab Icons"
+                                      isOn:^BOOL { return sHolidayTabIconsEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidayTabIconsSetEnabled(sender.isOn); }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Special"
+        footer:nil
+        rows:@[ snowfall, cap, tabIcons ]];
 }
 
 // Interface → Menus: the ••• menus' item order and visibility live on their own
@@ -2779,28 +2817,32 @@ typedef NS_ENUM(NSInteger, Tag) {
                 });
         }];
 
+    // Liquid Glass only, so it takes the native pull-down like Header Style.
+    // Open screens pick up a change at their next layout.
     NSArray<NSString *> *searchBarTitles = @[ @"On", @"Hidden", @"Off" ];
     ApolloSettingsRow *searchBars =
-        [ApolloSettingsRow valueRowWithID:@"interface.searchBars"
-                                    title:@"Search Bars"
-                                   detail:^NSString * {
-            if (!sSearchBarModeExplicit && sShowFeedSearchBar != sShowFindInCommentsBar) return @"Custom";
-            return searchBarTitles[ApolloSearchBarModeForComments(NO)];
-        }
-                                 onSelect:^{
-            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"interface.searchBars"],
-                @"Search Bars", searchBarTitles, ApolloSearchBarModeForComments(NO),
-                ^(NSInteger picked) {
+        [ApolloSettingsRow customRowWithID:@"interface.searchBars"
+                                      cell:^UITableViewCell *(UITableView *table, __unused ApolloSettingsRow *row) {
+            UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"ApolloSearchBarsMenu"];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                      reuseIdentifier:@"ApolloSearchBarsMenu"];
+            NSInteger current = MAX(0, MIN(sSearchBarMode, (NSInteger)searchBarTitles.count - 1));
+            cell.textLabel.text = @"Search Bars";
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryView = ApolloSettingsMenuButton(@"Search Bars", searchBarTitles[current],
+                searchBarTitles, current, ^(NSInteger picked) {
                     ApolloSaveSearchBarMode(NSUserDefaults.standardUserDefaults, (ApolloSearchBarMode)picked);
                     [weakSelf reloadRowWithID:@"interface.searchBars"];
                 });
-        }];
+            [weakSelf apollo_applyPrimaryTextColorToCell:cell];
+            return cell;
+        } onSelect:nil];
     BOOL searchBarsRow = NO;
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
     if (searchBarsRow) {
-        displayNavigationFooter = [displayNavigationFooter stringByAppendingString:@"\n\nSearch Bars: the search field under a feed's title and Find in Comments on threads. Hidden keeps them out of the way until you pull down at the top of the list. Off removes them; Find in Comments stays in the thread's ••• menu. Existing per-screen choices are kept until you choose a mode here. Custom means feed and thread choices differ."];
+        displayNavigationFooter = [displayNavigationFooter stringByAppendingString:@" Hidden search bars come back when you pull down at the top."];
     }
 
     ApolloSettingsRow *duoRailReply =
@@ -3282,6 +3324,59 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     });
 }
 
+// Features → iPhone Duo → Posts: how Posts lays out on the flat display
+// in landscape, and how Post & Comments opens a link post.
+- (ApolloSettingsSection *)buildDuoLandscapeSection {
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSString *> *layouts = @[ @"Feed & Comments", @"Post & Comments" ];
+    ApolloSettingsRow *landscapeLayout =
+        [ApolloSettingsRow valueRowWithID:@"duo.landscapeLayout"
+                                   title:@"Landscape Layout"
+                                  detail:^NSString * { return layouts[sDuoLandscapeLayout == 1 ? 1 : 0]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.landscapeLayout"],
+                @"Landscape Layout", layouts, sDuoLandscapeLayout == 1 ? 1 : 0, ^(NSInteger picked) {
+                    NSInteger layout = picked == 1 ? 1 : 0;
+                    if (sDuoLandscapeLayout == layout) return;
+                    sDuoLandscapeLayout = layout;
+                    [NSUserDefaults.standardUserDefaults setInteger:layout forKey:UDKeyDuoLandscapeLayout];
+                    [weakSelf reloadRowWithID:@"duo.landscapeLayout"];
+                    [weakSelf visibilityDidChange];
+                    ApolloDuoSplitScheduleUpdate();
+                });
+        }];
+    NSArray<NSString *> *linkLoading = @[ @"Load Automatically", @"Tap to Load" ];
+    ApolloSettingsRow *linkPosts =
+        [ApolloSettingsRow valueRowWithID:@"duo.postLinks"
+                                   title:@"Link Posts"
+                                  detail:^NSString * { return linkLoading[sDuoPostLinksLoadAutomatically ? 0 : 1]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.postLinks"],
+                @"Link Posts", linkLoading, sDuoPostLinksLoadAutomatically ? 0 : 1, ^(NSInteger picked) {
+                    BOOL automatic = picked == 0;
+                    if (sDuoPostLinksLoadAutomatically == automatic) return;
+                    sDuoPostLinksLoadAutomatically = automatic;
+                    [NSUserDefaults.standardUserDefaults setBool:automatic forKey:UDKeyDuoPostLinksLoadAutomatically];
+                    [weakSelf reloadRowWithID:@"duo.postLinks"];
+                });
+        }];
+    linkPosts.visible = ^BOOL { return sDuoLandscapeLayout == 1; };
+    // Apollo's own General > Safari switch, shown here too: the link column
+    // follows it.
+    ApolloSettingsRow *readerMode =
+        [ApolloSettingsRow switchRowWithID:@"duo.alwaysUseReaderMode"
+                                     title:@"Always Use Reader Mode"
+                                      isOn:^BOOL { return [NSUserDefaults.standardUserDefaults boolForKey:UDKeyAlwaysUseReaderMode]; }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyAlwaysUseReaderMode];
+        }];
+    readerMode.visible = linkPosts.visible;
+
+    return [ApolloSettingsSection sectionWithTitle:@"Posts"
+                                            footer:@"With Split View on in landscape, Feed & Comments opens posts beside the feed, and Post & Comments shows the post itself beside its comments."
+                                              rows:@[ landscapeLayout, linkPosts, readerMode ]];
+}
+
 // Features → iPhone Duo → Sidebar (upstream #1765): the landscape feed sidebar.
 - (ApolloSettingsSection *)buildDuoSidebarSection {
     __weak typeof(self) weakSelf = self;
@@ -3335,9 +3430,34 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         }];
     feedSidebarContent.visible = feedSidebarStyle.visible;
 
+    // The sidebar follows these two rather than copying them: Feed Shortcuts
+    // (the Subreddits page's own row, same ID) and the subreddit list's icons.
+    ApolloSettingsRow *feedShortcuts =
+        [ApolloSettingsRow disclosureRowWithID:@"sub.feedShortcuts"
+                                         title:@"Feed Shortcuts"
+                                        detail:^NSString * {
+            return [NSString stringWithFormat:@"%@ · %@",
+                    [weakSelf subredditFeedIconStyleText], [weakSelf subredditFeedLayoutText]];
+        }
+                                          push:^UIViewController * { return ApolloSettingsRouteInstantiate(@"feed-shortcuts"); }];
+    feedShortcuts.visible = feedSidebarStyle.visible;
+    ApolloSettingsRow *showSubredditIcons =
+        [ApolloSettingsRow switchRowWithID:@"duo.showSubredditIcons"
+                                     title:@"Show Subreddit Icons"
+                                      isOn:^BOOL {
+            id value = [NSUserDefaults.standardUserDefaults objectForKey:UDKeyShowSubredditIconsInSubredditList];
+            return value ? [value boolValue] : YES;
+        }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyShowSubredditIconsInSubredditList];
+            [NSNotificationCenter.defaultCenter postNotificationName:ApolloSubredditListIconsChangedNotification object:nil];
+        }];
+    showSubredditIcons.visible = feedSidebarStyle.visible;
+
     return [ApolloSettingsSection sectionWithTitle:@"Sidebar"
                                             footer:@"When the Duo is open in landscape, the sidebar lists your feeds in place of the List button."
-                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent ]];
+                                              rows:@[ feedSidebar, feedSidebarStyle, feedSidebarContent,
+                                                      feedShortcuts, showSubredditIcons ]];
 }
 
 // Shared with the Duo page while retaining the existing contextual entrance.
@@ -3422,55 +3542,6 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
                                             footer:nil
                                               rows:@[ feedShortcuts, subredditSections,
                                                       perAccountFavorites, sortFavoritesAlphabetically, confirmFavoriteToggle ]];
-}
-
-- (ApolloSettingsSection *)buildSubredditFeedsSection {
-    __weak typeof(self) weakSelf = self;
-
-    ApolloSettingsRow *showHiddenPosts =
-        [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPosts"
-                                     title:@"Show Hidden Posts"
-                                      isOn:^BOOL { return sShowHiddenPostsInSubreddits; }
-                                  onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsInSubreddits = sender.isOn;
-                                      [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
-                                                                              forKey:UDKeyShowHiddenPostsInSubreddits];
-                                  }];
-    ApolloSettingsRow *rememberPerSubreddit =
-        [ApolloSettingsRow switchRowWithID:@"sub.showHiddenPostsRemember"
-                                     title:@"Remember Per Subreddit"
-                                      isOn:^BOOL { return sShowHiddenPostsRememberPerSubreddit; }
-                                  onToggle:^(UISwitch *sender) {
-                                      sShowHiddenPostsRememberPerSubreddit = sender.isOn;
-                                      [[NSUserDefaults standardUserDefaults] setBool:sender.isOn
-                                                                              forKey:UDKeyShowHiddenPostsRememberPerSubreddit];
-                                      if (sender.isOn) ApolloShowHiddenSaveSessionChoices([NSUserDefaults standardUserDefaults]);
-                                      [weakSelf visibilityDidChange];
-                                  }];
-    ApolloSettingsRow *resetChoices =
-        [ApolloSettingsRow buttonRowWithID:@"sub.showHiddenPostsReset"
-                                     title:@"Reset Subreddit Choices"
-                                    action:^{ [weakSelf promptResetShowHiddenChoices]; }];
-    resetChoices.visible = ^BOOL {
-        return ApolloShowHiddenSavedChoiceCount([NSUserDefaults standardUserDefaults]) > 0;
-    };
-
-    return [ApolloSettingsSection sectionWithTitle:@"Subreddit Feeds"
-                                            footer:@"Show Hidden Posts: posts you hid show up again in subreddit feeds. Home, Popular, All and multireddits still hide them. Reddit's \"hide posts I voted on\" options don't apply in these feeds either. Pull to refresh an open feed.\n\nA subreddit's ••• menu changes this for that subreddit until Apollo quits. Remember Per Subreddit keeps that choice."
-                                              rows:@[ showHiddenPosts, rememberPerSubreddit, resetChoices ]];
-}
-
-- (void)promptResetShowHiddenChoices {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Reset Subreddit Choices?"
-                                                                   message:@"Every subreddit goes back to the Show Hidden Posts setting."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"Reset" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        ApolloShowHiddenClearChoices([NSUserDefaults standardUserDefaults]);
-        [weakSelf visibilityDidChange];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (ApolloSettingsSection *)buildSubredditsLayoutSection {
@@ -3583,6 +3654,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
         case ApolloSubredditFeedIconStyleSoftTile: return @"Soft Tile";
         case ApolloSubredditFeedIconStyleSolidTile: return @"Solid Tile";
         case ApolloSubredditFeedIconStyleMonochrome: return @"Monochrome";
+        case ApolloSubredditFeedIconStyleHoliday: return @"Holiday";
         default: return @"Classic";
     }
 }
@@ -3598,7 +3670,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 
 - (void)setSubredditFeedIconStyle:(NSInteger)iconStyle {
     if (iconStyle < ApolloSubredditFeedIconStyleClassic ||
-        iconStyle > ApolloSubredditFeedIconStyleMonochrome) {
+        iconStyle > ApolloSubredditFeedIconStyleHoliday) {
         iconStyle = ApolloSubredditFeedIconStyleClassic;
     }
     sSubredditFeedIconStyle = iconStyle;
@@ -3624,7 +3696,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 - (void)presentSubredditFeedIconStylePickerFromSourceView:(UIView *)sourceView {
     __weak typeof(self) weakSelf = self;
     ApolloSettingsPresentPicker(self, sourceView, @"Icon Style",
-                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome"],
+                                @[@"Classic", @"Circle", @"Tinted", @"Soft Tile", @"Solid Tile", @"Monochrome", @"Holiday"],
                                 sSubredditFeedIconStyle,
                                 ^(NSInteger pickedIndex) {
         [weakSelf setSubredditFeedIconStyle:pickedIndex];
@@ -3944,7 +4016,20 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     crashReports.iconSystemName = @"bandage";
     crashReports.iconTileColor = [UIColor systemOrangeColor];
 
-    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil rows:@[ heartbeat, updateChecks, crashReports ]];
+    // What Apollo sends Reddit that is the same for every account on this
+    // install (src/ApolloRedditTracking.h).
+    ApolloSettingsRow *redditTracking =
+        [ApolloSettingsRow disclosureRowWithID:@"privacy.redditTracking"
+                                         title:@"Reddit Tracking"
+                                        detail:nil
+                                          push:^UIViewController * {
+            return [[ApolloRedditTrackingViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    redditTracking.iconSystemName = @"eye.slash";
+    redditTracking.iconTileColor = [UIColor systemIndigoColor];
+
+    return [ApolloSettingsSection sectionWithTitle:@"Privacy" footer:nil
+                                              rows:@[ heartbeat, updateChecks, crashReports, redditTracking ]];
 }
 
 // An opt-in integration belongs near Setup, with its own explanation rather
@@ -5387,7 +5472,7 @@ replacementString:(NSString *)string {
 
 - (void)flexSwitchToggled:(UISwitch *)sender {
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeyEnableFLEX];
-    // The Login Persistence Debug and What's New Debug rows only exist while
+    // The Login Persistence Debug and iPad Layout Welcome rows only exist while
     // developer mode is on.
     [self visibilityDidChange];
 }
@@ -5434,6 +5519,12 @@ replacementString:(NSString *)string {
     [self visibilityDidChange];
     // And the Rate Limit Meter is only up for an API-Key-Free account.
     ApolloRateLimitMeterSettingsChanged();
+}
+
+- (void)suspensionBannerSwitchToggled:(UISwitch *)sender {
+    sSuspensionBannerEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:UDKeySuspensionBannerEnabled];
+    ApolloSuspensionBannerSettingDidChange();
 }
 
 // Modern Chat / Modmail are a plain app-wide choice for every account.
@@ -6011,6 +6102,7 @@ replacementString:(NSString *)string {
     return @[ [self buildAPIKeysDefaultSection],
               [self buildAPIKeysKagiSection],
               [self buildAPIKeysSignInSection],
+              [self buildAPIKeysSuspensionSection],
               [self buildAPIKeysExperimentalSection],
               [self buildAPIKeysExtrasSection] ];
 }
@@ -6117,7 +6209,6 @@ replacementString:(NSString *)string {
 }
 - (NSArray<ApolloSettingsSection *> *)buildForm {
     return [@[ [self buildSubredditsMainSection],
-               [self buildSubredditFeedsSection],
                [self buildSubredditsLayoutSection] ]
         arrayByAddingObjectsFromArray:[self buildSubredditsSearchSections]];
 }
@@ -6583,7 +6674,8 @@ replacementString:(NSString *)string {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceSpecialSection] ];
 }
 @end
 
@@ -6636,7 +6728,13 @@ replacementString:(NSString *)string {
             footer:@"When enabled, partly folding the open portrait display puts fullscreen video above the fold and playback controls below it. Off by default."
             rows:@[tabletop]],
         openDisplay,
+        [self buildDuoLandscapeSection],
         sidebar
     ];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Subreddit List Sections can change it while this page is behind.
+    [self reloadRowWithID:@"duo.showSubredditIcons"];
 }
 @end

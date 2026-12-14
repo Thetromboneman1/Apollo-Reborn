@@ -80,6 +80,9 @@ extern Class ApolloClassMarkdownTextNode;
 extern Class ApolloClassMediaPageViewController;
 extern Class ApolloClassMediaViewerController;
 extern Class ApolloClassMediaViewerPresentationController;
+extern Class ApolloClassModeratorApprovedSubmittersViewController;
+extern Class ApolloClassModeratorBannedUsersViewController;
+extern Class ApolloClassModeratorMutedUsersViewController;
 extern Class ApolloClassModeratorReportsController;
 extern Class ApolloClassModmailInboxViewController;
 extern Class ApolloClassPixelPalAddedSceneElementImageView;
@@ -136,7 +139,9 @@ extern Class ApolloClassUIContextMenuPlatformMetricsGlass;
 extern Class ApolloClassUIContinuousSelectionGestureRecognizer;
 extern Class ApolloClassUICornerConfiguration;
 extern Class ApolloClassUIDropShadowView;
+extern Class ApolloClassUIFloatingTabBar;
 extern Class ApolloClassUIFloatingTabBarSelectionContainerView;
+extern Class ApolloClassUIFloatingTabBarItemView;
 extern Class ApolloClassUIGlassEffect;
 // UIKit._UITabBarItemPlatterView (Swift): the tab platter of the iOS 27 floating/side-rail tab bar.
 extern Class ApolloClassUITabBarItemPlatterView;
@@ -149,6 +154,8 @@ extern Class ApolloClassUINavigationBarTitleControl;
 extern Class ApolloClassUIScrollEdgeEffectStyle;
 extern Class ApolloClassUIViewReservedRegionKind;
 extern Class ApolloClassUserCommentsViewController;
+extern Class ApolloClassYouTubePlayerController;
+extern Class ApolloClassYouTubeWebView;
 
 // TextInputUI is soft-linked by UIKit and loads the first time the keyboard
 // needs it, so this retries until the class appears.
