@@ -2817,28 +2817,32 @@ typedef NS_ENUM(NSInteger, Tag) {
                 });
         }];
 
+    // Liquid Glass only, so it takes the native pull-down like Header Style.
+    // Open screens pick up a change at their next layout.
     NSArray<NSString *> *searchBarTitles = @[ @"On", @"Hidden", @"Off" ];
     ApolloSettingsRow *searchBars =
-        [ApolloSettingsRow valueRowWithID:@"interface.searchBars"
-                                    title:@"Search Bars"
-                                   detail:^NSString * {
-            if (!sSearchBarModeExplicit && sShowFeedSearchBar != sShowFindInCommentsBar) return @"Custom";
-            return searchBarTitles[ApolloSearchBarModeForComments(NO)];
-        }
-                                 onSelect:^{
-            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"interface.searchBars"],
-                @"Search Bars", searchBarTitles, ApolloSearchBarModeForComments(NO),
-                ^(NSInteger picked) {
+        [ApolloSettingsRow customRowWithID:@"interface.searchBars"
+                                      cell:^UITableViewCell *(UITableView *table, __unused ApolloSettingsRow *row) {
+            UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"ApolloSearchBarsMenu"];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault
+                                                      reuseIdentifier:@"ApolloSearchBarsMenu"];
+            NSInteger current = MAX(0, MIN(sSearchBarMode, (NSInteger)searchBarTitles.count - 1));
+            cell.textLabel.text = @"Search Bars";
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryView = ApolloSettingsMenuButton(@"Search Bars", searchBarTitles[current],
+                searchBarTitles, current, ^(NSInteger picked) {
                     ApolloSaveSearchBarMode(NSUserDefaults.standardUserDefaults, (ApolloSearchBarMode)picked);
                     [weakSelf reloadRowWithID:@"interface.searchBars"];
                 });
-        }];
+            [weakSelf apollo_applyPrimaryTextColorToCell:cell];
+            return cell;
+        } onSelect:nil];
     BOOL searchBarsRow = NO;
     if (@available(iOS 26.0, *)) searchBarsRow = IsLiquidGlass();
     searchBars.visible = ^BOOL { return searchBarsRow; };
 
     if (searchBarsRow) {
-        displayNavigationFooter = [displayNavigationFooter stringByAppendingString:@"\n\nSearch Bars: the search field under a feed's title and Find in Comments on threads. Hidden keeps them out of the way until you pull down at the top of the list. Off removes them; Find in Comments stays in the thread's ••• menu. Existing per-screen choices are kept until you choose a mode here. Custom means feed and thread choices differ."];
+        displayNavigationFooter = [displayNavigationFooter stringByAppendingString:@" Hidden search bars come back when you pull down at the top."];
     }
 
     ApolloSettingsRow *duoRailReply =

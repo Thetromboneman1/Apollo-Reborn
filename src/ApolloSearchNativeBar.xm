@@ -280,6 +280,94 @@ BOOL ApolloNativeFeedSearchEnabled(void) {
     return IsLiquidGlass() || ApolloPaneLayoutActive();
 }
 
+// MARK: - Search Bars setting
+//
+// UDKeySearchBarMode covers the feed's bar and a thread's Find in Comments bar.
+//
+// Off: no search controller, since an attached one always shows something
+// (at least UIKit's Search button). The table stays managed, so the content
+// starts right under the title. A search in use when the mode changes keeps its
+// bar until it ends, and ••• Find in Comments attaches one for a single search
+// ("Find search" below).
+//
+// Hidden: attached with the scroll-away policy on and never revealed in code.
+// UIKit still opens it for a list that is still loading (NSBHiddenBarContent),
+// and for Apollo's loading inset at launch or after a Duo fold or rotation
+// (NSBEnsureBarConcealedAtTop). A bar the user pulls open stays open until
+// scrolled away, across a push, a tab switch, a fold or a column move.
+//
+// Liquid Glass only, like the row: a non-glass pane layout keeps the bar.
+static ApolloSearchBarMode NSBSearchBarMode(void) {
+    if (@available(iOS 26.0, *)) {
+        if (IsLiquidGlass()) return (ApolloSearchBarMode)sSearchBarMode;
+    }
+    return ApolloSearchBarModeOn;
+}
+
+static BOOL NSBSearchBarTurnedOff(void) {
+    return NSBSearchBarMode() == ApolloSearchBarModeOff;
+}
+
+static BOOL NSBSearchBarKeptHidden(void) {
+    return NSBSearchBarMode() == ApolloSearchBarModeHidden;
+}
+
+// The search on this screen is in use: open, holding a query (Apollo's field
+// keeps it across a push), or still being torn down.
+static BOOL NSBSearchInUse(UIViewController *vc) {
+    if (vc.navigationItem.searchController.active) return YES;
+    UITextField *field = (UITextField *)ApolloObjectIvar(vc, "searchTextField");
+    if ([field isKindOfClass:[UITextField class]] && field.text.length > 0) return YES;
+    ApolloNativeFeedSession *session = objc_getAssociatedObject(vc, kNSBSessionKey);
+    return session.dismissWindow;
+}
+
+// MARK: - Find search
+//
+// With Search Bars Off, ••• Find in Comments and Cmd-F attach a bar for one
+// search, in the navigation bar. While attached it owns the item's search
+// placement (NSBUpdateSearchPlacement and the iPad pane leave it alone); the
+// values it changes are saved and put back when it comes off.
+//
+// VC -> @YES while a Find search is attached.
+static const void *kNSBFindSearchKey = &kNSBFindSearchKey;
+// Navigation item -> @[ placement, allowsExternal, allowsToolbar ] before the Find search.
+static const void *kNSBFindPlacementKey = &kNSBFindPlacementKey;
+
+static BOOL NSBIsFindSearch(UIViewController *vc) {
+    return vc && objc_getAssociatedObject(vc, kNSBFindSearchKey) != nil;
+}
+
+BOOL ApolloNativeFeedSearchIsFindSearch(UIViewController *vc) {
+    return NSBIsFindSearch(vc);
+}
+
+static void NSBApplyFindSearchPlacement(UINavigationItem *item) {
+    if (@available(iOS 26.0, *)) {
+        if (!objc_getAssociatedObject(item, kNSBFindPlacementKey)) {
+            NSArray *saved = @[ @(item.preferredSearchBarPlacement),
+                                @(item.searchBarPlacementAllowsExternalIntegration),
+                                @(item.searchBarPlacementAllowsToolbarIntegration) ];
+            objc_setAssociatedObject(item, kNSBFindPlacementKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (item.searchBarPlacementAllowsExternalIntegration) item.searchBarPlacementAllowsExternalIntegration = NO;
+        if (item.searchBarPlacementAllowsToolbarIntegration) item.searchBarPlacementAllowsToolbarIntegration = NO;
+        if (item.preferredSearchBarPlacement != UINavigationItemSearchBarPlacementIntegratedButton)
+            item.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementIntegratedButton;
+    }
+}
+
+static void NSBRestoreFindSearchPlacement(UINavigationItem *item) {
+    NSArray<NSNumber *> *saved = objc_getAssociatedObject(item, kNSBFindPlacementKey);
+    if (saved.count != 3) return;
+    objc_setAssociatedObject(item, kNSBFindPlacementKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (@available(iOS 26.0, *)) {
+        item.preferredSearchBarPlacement = (UINavigationItemSearchBarPlacement)saved[0].integerValue;
+        item.searchBarPlacementAllowsExternalIntegration = saved[1].boolValue;
+        item.searchBarPlacementAllowsToolbarIntegration = saved[2].boolValue;
+    }
+}
+
 static BOOL NSBRetargetApolloTopPark(UIScrollView *sv, CGFloat *y) {
     if (!sv) return NO;
     if (objc_getAssociatedObject(sv, kNSBFeedTableKey) == nil) return NO;
@@ -1093,40 +1181,6 @@ static void NSBRefreshRoomForSurfacing(UIScrollView *sv) {
 // MARK: - Attach / policy
 
 static char kNSBDuoSearchPlacementKey;
-static char kNSBSearchVisibilitySnapshotKey;
-
-// A visibility override is independent of Duo's placement override: a retained
-// controller can change pose while its bar is off. UIKit owns the generated
-// button, so remember it weakly and return removed buttons to their old state.
-@interface NSBSearchVisibilitySnapshot : NSObject
-@property(nonatomic) BOOL allowsExternalIntegration;
-@property(nonatomic) BOOL allowsToolbarIntegration;
-@property(nonatomic, weak) UIBarButtonItem *button;
-@property(nonatomic) BOOL buttonWasHidden;
-- (void)hideButton:(UIBarButtonItem *)button;
-- (void)restoreButton;
-@end
-
-@implementation NSBSearchVisibilitySnapshot
-- (void)restoreButton {
-    if (@available(iOS 27.0, *)) {
-        UIBarButtonItem *button = self.button;
-        if (button && button.hidden != self.buttonWasHidden) button.hidden = self.buttonWasHidden;
-        self.button = nil;
-    }
-}
-- (void)hideButton:(UIBarButtonItem *)button {
-    if (@available(iOS 27.0, *)) {
-        if (self.button != button) {
-            [self restoreButton];
-            self.button = button;
-            self.buttonWasHidden = button.hidden;
-        }
-        if (button && !button.hidden) button.hidden = YES;
-    }
-}
-@end
-
 static char kNSBDuoSearchPlacementScheduledKey;
 static char kNSBDuoLeadingControlsKey;
 static char kNSBDuoTrailingControlsKey;
@@ -1210,43 +1264,6 @@ void ApolloNativeFeedSearchSetDuoControls(UIViewController *vc, UIBarButtonItem 
     NSBUpdateDuoControls(vc);
 }
 
-// MARK: - Search Bars setting
-//
-// Settings > Interface > Display & Navigation > Search Bars (UDKeySearchBarMode)
-// covers the feed's bar and a thread's Find in Comments bar.
-//
-// Off: the screen keeps no search controller. An attached one always shows
-// something, the field under the title or, with the integrated-button
-// placement, UIKit's own Search button in the navigation bar. The table stays
-// managed, so its top inset loses the band of Apollo's hidden toolbar as it
-// does with the bar on, and the content starts right under the title. The
-// thread's ••• Find in Comments attaches the bar for that one search
-// (kNSBSearchForFindKey).
-//
-// Hidden: the bar is attached with the scroll-away policy already on, which
-// parks it collapsed, and nothing reveals it in code (NSBArmReveal, the
-// re-appearance hold and the column-move repair stand down). A pull at the top
-// brings it back, as it does after scrolling it away with the bar on.
-// Resolve legacy per-screen choices until the new mode has an explicit value.
-static ApolloSearchBarMode NSBSearchBarMode(UIViewController *vc) {
-    if (@available(iOS 26.0, *)) {
-        return ApolloSearchBarModeForComments(NSBIsNativeSearchCommentsVC(vc));
-    }
-    return ApolloSearchBarModeOn;
-}
-
-static BOOL NSBSearchBarTurnedOff(UIViewController *vc) {
-    return NSBSearchBarMode(vc) == ApolloSearchBarModeOff;
-}
-
-static BOOL NSBSearchBarKeptHidden(UIViewController *vc) {
-    return NSBSearchBarMode(vc) == ApolloSearchBarModeHidden;
-}
-
-// VC -> @YES while a turned-off Find in Comments bar is attached for one search
-// the ••• menu opened. Cleared when that search is dismissed.
-static char kNSBSearchForFindKey;
-
 static void NSBUpdateSearchPlacement(UIViewController *vc) {
     if (@available(iOS 16.0, *)) {
         UINavigationItem *item = vc.navigationItem;
@@ -1258,42 +1275,13 @@ static void NSBUpdateSearchPlacement(UIViewController *vc) {
             stacked |= ApolloDuoCurrentMode() != ApolloDuoModePhone || ApolloDuoRailHasVisibleSideBar()
                 || ApolloDuoDeviceDetected();
         }
-        NSNumber *original = objc_getAssociatedObject(item, &kNSBDuoSearchPlacementKey);
-        if (@available(iOS 26.0, *)) {
-            // Settings turned this bar off, and the ••• menu's Find in Comments
-            // attached it for one search (NSBAttachNativeSearch): show that search
-            // in the navigation bar rather than as a field under the title.
-            if (NSBSearchBarTurnedOff(vc) &&
-                [objc_getAssociatedObject(vc, &kNSBSearchForFindKey) boolValue]) {
-                if (!original) {
-                    objc_setAssociatedObject(item, &kNSBDuoSearchPlacementKey, @(item.preferredSearchBarPlacement),
-                                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                }
-                NSBSearchVisibilitySnapshot *visibility = objc_getAssociatedObject(item, &kNSBSearchVisibilitySnapshotKey);
-                if (!visibility) {
-                    visibility = [NSBSearchVisibilitySnapshot new];
-                    visibility.allowsExternalIntegration = item.searchBarPlacementAllowsExternalIntegration;
-                    visibility.allowsToolbarIntegration = item.searchBarPlacementAllowsToolbarIntegration;
-                    objc_setAssociatedObject(item, &kNSBSearchVisibilitySnapshotKey, visibility, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                }
-                item.searchBarPlacementAllowsExternalIntegration = NO;
-                item.searchBarPlacementAllowsToolbarIntegration = NO;
-                if (item.preferredSearchBarPlacement != UINavigationItemSearchBarPlacementIntegratedButton)
-                    item.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementIntegratedButton;
-                // Resting OFF detaches the controller. A temporary Find must
-                // remain visible; return any previously overridden button.
-                [visibility restoreButton];
-                NSBUpdateDuoControls(vc);
-                return;
-            }
-            NSBSearchVisibilitySnapshot *visibility = objc_getAssociatedObject(item, &kNSBSearchVisibilitySnapshotKey);
-            if (visibility) {
-                item.searchBarPlacementAllowsExternalIntegration = visibility.allowsExternalIntegration;
-                item.searchBarPlacementAllowsToolbarIntegration = visibility.allowsToolbarIntegration;
-                [visibility restoreButton];
-                objc_setAssociatedObject(item, &kNSBSearchVisibilitySnapshotKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
+        // A Find search owns the placement while it is attached ("Find search").
+        if (NSBIsFindSearch(vc)) {
+            NSBApplyFindSearchPlacement(item);
+            NSBUpdateDuoControls(vc);
+            return;
         }
+        NSNumber *original = objc_getAssociatedObject(item, &kNSBDuoSearchPlacementKey);
         if (stacked && !original) {
             original = @(item.preferredSearchBarPlacement);
             objc_setAssociatedObject(item, &kNSBDuoSearchPlacementKey, original, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1344,20 +1332,18 @@ static void NSBManageFeedTable(UIViewController *vc) {
 
 static void NSBAttachNativeSearch(UIViewController *vc) {
     UINavigationItem *navItem = vc.navigationItem;
-    if (NSBSearchBarTurnedOff(vc) && ![objc_getAssociatedObject(vc, &kNSBSearchForFindKey) boolValue]) {
-        // An attached controller always shows, as a field under the title or as
-        // UIKit's own Search button in the navigation bar, so keep none. Screens
-        // pick up a change to the setting on their next layout.
-        if (navItem.searchController != nil) {
+    if (NSBSearchBarTurnedOff() && !NSBIsFindSearch(vc)) {
+        // Search Bars Off: an open screen drops our bar once its search is idle.
+        UISearchController *attached = navItem.searchController;
+        if (attached && objc_getAssociatedObject(attached.searchBar, kNSBNativeBarKey) && !NSBSearchInUse(vc)) {
             navItem.searchController = nil;
-            ApolloLog(@"[NativeSearch] search bar turned off; detached from %s", object_getClassName(vc));
+            ApolloLog(@"[NativeSearch] Search Bars off: detached the search controller from %s",
+                      object_getClassName(vc));
         }
-        // A completed temporary Find no longer owns the integration override.
-        // Restore its exact flags/button and apply the current Duo pose even
-        // when this item has no controller attached.
-        NSBUpdateSearchPlacement(vc);
-        NSBManageFeedTable(vc);
-        return;
+        if (!navItem.searchController) {
+            NSBManageFeedTable(vc);
+            return;
+        }
     }
     if (navItem.searchController != nil) {
         NSBScheduleSearchPlacement(vc);
@@ -1399,7 +1385,7 @@ static void NSBAttachNativeSearch(UIViewController *vc) {
     if (@available(iOS 16.0, *)) {
         // iPhone stacks by default; force it on iPad too so the bar keeps the
         // under-the-title placement instead of jumping to the trailing edge.
-        if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad && !NSBIsFindSearch(vc)) {
             navItem.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementStacked;
         }
     }
@@ -1416,11 +1402,13 @@ static void NSBAttachNativeSearch(UIViewController *vc) {
     // of the post). viewDidAppear skips the
     // appearance reveal for it, so a short thread that lands at the top rest
     // doesn't push everything down a bar's height once it's on screen.
+    // Search Bars set to Hidden parks it too, but as a standing preference:
+    // only the linked comment sets kNSBParkedForLandingKey.
     BOOL parkForLanding = comments && objc_getAssociatedObject(vc, kNSBAppearedKey) == nil &&
                           ApolloInboxCommentScrollLandsOnLinkedComment(vc);
     navItem.searchController = sc;
     ApolloPaneApplySearchPlacement(vc);
-    navItem.hidesSearchBarWhenScrolling = parkForLanding || NSBSearchBarKeptHidden(vc);
+    navItem.hidesSearchBarWhenScrolling = parkForLanding || NSBSearchBarKeptHidden();
     if (parkForLanding) {
         objc_setAssociatedObject(vc, kNSBParkedForLandingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -1472,6 +1460,12 @@ static CGFloat NSBNavBottomForTable(UIScrollView *table, UIViewController *vc) {
 // NSBArmReveal) and consumed by the one attempt it permits; a user gesture
 // disarms it. A collapsed palette the user scrolled to is theirs to keep.
 @property (nonatomic) BOOL revealArmed;
+// Search Bars Hidden (NSBEnsureBarConcealedAtTop): recent tucks, and the
+// bounded rechecks while a fold or rotation settles.
+@property (nonatomic) NSUInteger concealCount;
+@property (nonatomic) CFTimeInterval lastConcealTime;
+@property (nonatomic) CFTimeInterval concealRecheckStart;
+@property (nonatomic) BOOL concealRecheckPending;
 @property (nonatomic) BOOL revealCheckPending;
 @property (nonatomic) BOOL revealAfterRefreshPending;
 // Notes that outlive an appearance, so NSBInvalidateRestingSearch leaves them
@@ -1491,6 +1485,10 @@ static CGFloat NSBNavBottomForTable(UIScrollView *table, UIViewController *vc) {
 // hid, while a list scrolled a little further came back untouched.
 @property (nonatomic) BOOL leftCollapsedAtRest;
 @property (nonatomic) BOOL keepCollapsedOnAppear;
+// Search Bars Hidden: where the user's own scrolling last left the bar, and
+// when they last scrolled (NSBDisarmReveal).
+@property (nonatomic) BOOL userOpenedBar;
+@property (nonatomic) CFTimeInterval lastUserScrollTime;
 // The transition whose viewWillAppear: consumed the notes above. A swipe-back
 // out of a thread sends viewWillAppear: TWICE for one appearance:
 // ApolloVideoSwipeFix runs only UIKit's half when the swipe begins (so a
@@ -1630,7 +1628,7 @@ static void NSBApplyScrollAwayPolicy(UIViewController *vc, UIScrollView *table) 
 // attempt; the async check consumes it once the list has settled.
 static void NSBArmReveal(UIScrollView *table, const char *why) {
     if (!table || objc_getAssociatedObject(table, kNSBFeedTableKey) == nil) return;
-    if (NSBSearchBarKeptHidden(NSBFeedVCForView(table))) return;   // Hidden until the user pulls
+    if (NSBSearchBarKeptHidden()) return;   // Search Bars: Hidden until the user pulls
     ApolloNativeSearchRestingState *state = NSBRestingStateForVC(NSBFeedVCForView(table));
     if (!state || state.revealInFlight) return;
     if (!state.revealArmed && NSBTraceEnabled()) {
@@ -1642,8 +1640,13 @@ static void NSBArmReveal(UIScrollView *table, const char *why) {
 
 static void NSBDisarmReveal(UIScrollView *table, const char *why) {
     if (!table || objc_getAssociatedObject(table, kNSBFeedTableKey) == nil) return;
-    ApolloNativeSearchRestingState *state = NSBRestingStateForVC(NSBFeedVCForView(table));
-    if (!state || !state.revealArmed) return;
+    UIViewController *vc = NSBFeedVCForView(table);
+    ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
+    if (!state) return;
+    // Search Bars Hidden: where the user's scrolling leaves the bar is theirs.
+    state.lastUserScrollTime = CACurrentMediaTime();
+    state.userOpenedBar = CGRectGetHeight(vc.navigationItem.searchController.searchBar.bounds) > 1.0;
+    if (!state.revealArmed) return;
     state.revealArmed = NO;
     if (NSBTraceEnabled()) {
         ApolloLog(@"[NSBTrace] reveal disarmed (%s): y=%.1f adjTop=%.1f", why,
@@ -1716,7 +1719,6 @@ static void NSBRecheckRevealAfterAnimation(UIViewController *vc, UIScrollView *t
 }
 
 static void NSBEnsureBarRevealedAtTop(UIViewController *vc, UIScrollView *table) {
-    if (NSBSearchBarKeptHidden(vc)) return;   // Also suppress an already queued reveal.
     ApolloNativeFeedSession *session = NSBSessionForVC(vc);
     if (ApolloPaneUsesUnifiedChrome(vc.viewIfLoaded)) return;
     if (!NSBHasSettledFeedGeometry(vc, table)) return;
@@ -1789,6 +1791,99 @@ static void NSBEnsureBarRevealedAtTop(UIViewController *vc, UIScrollView *table)
     state.revealInFlight = NO;
 }
 
+// Search Bars Hidden. Wherever the user's own scrolling leaves the bar is
+// theirs (userOpenedBar). A bar that opens with nobody scrolling is tucked away
+// once its list settles at the top: Apollo's loading inset at launch, which
+// UIKit reads as a pull, or a Duo fold or rotation, whose size change can lay
+// the bar out open again. Scrolling by the bar's height collapses the palette
+// with it.
+static void NSBScheduleConcealRecheck(UIViewController *vc, UIScrollView *table);
+
+static void NSBEnsureBarConcealedAtTop(UIViewController *vc, UIScrollView *table) {
+    if (!NSBSearchBarKeptHidden()) return;
+    ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
+    UINavigationItem *navItem = vc.navigationItem;
+    UISearchController *sc = navItem.searchController;
+    if (!state || !sc || NSBSearchInUse(vc) || ApolloPaneUsesUnifiedChrome(vc.viewIfLoaded)) return;
+    CGFloat barHeight = CGRectGetHeight(sc.searchBar.bounds);
+    CFTimeInterval now = CACurrentMediaTime();
+    // The user's scrolling is still settling (a bounce, the palette's snap).
+    if (now - state.lastUserScrollTime < 0.5) {
+        state.userOpenedBar = barHeight > 1.0;
+        return;
+    }
+    if (barHeight <= 1.0) {
+        // Collapsed at rest: whatever opens it next isn't the user.
+        if (NSBHasSettledFeedGeometry(vc, table)) state.userOpenedBar = NO;
+        return;
+    }
+    if (state.userOpenedBar) return;
+    BOOL animating = NO;
+    if (@available(iOS 17.4, *)) animating = table.isScrollAnimating;
+    if (!NSBHasSettledFeedGeometry(vc, table) || animating) {
+        NSBScheduleConcealRecheck(vc, table);
+        return;
+    }
+    if (state.revealInFlight || NSBSessionForVC(vc).dismissWindow || NSBUserIsScrolling(table)) return;
+    if (!navItem.hidesSearchBarWhenScrolling) return;
+    UIRefreshControl *rc = [table respondsToSelector:@selector(refreshControl)]
+        ? [(UITableView *)table refreshControl] : nil;
+    if (rc.isRefreshing) return;
+    CGFloat x = table.contentOffset.x;
+    CGFloat restY = table.contentOffset.y;
+    if (fabs(restY + table.adjustedContentInset.top) > 2.0) return;
+    if (now - state.lastConcealTime > 1.0) state.concealCount = 0;
+    if (state.concealCount >= 3) return;   // something keeps reopening it at once: no fight
+    // revealInFlight keeps the offset hook from scheduling a check of its own.
+    state.revealInFlight = YES;
+    __block BOOL collapsed = NO;
+    [UIView performWithoutAnimation:^{
+        UIView *navigationView = vc.navigationController.view;
+        [table setContentOffset:CGPointMake(x, restY + barHeight) animated:NO];
+        [navigationView layoutIfNeeded];
+        collapsed = CGRectGetHeight(sc.searchBar.bounds) <= 1.0;
+        // The collapse shrinks the inset and UIKit shifts the offset by another
+        // bar height, so pin the list back to the top. If UIKit kept the bar
+        // open, put the list back where it was.
+        CGFloat y = collapsed ? -table.adjustedContentInset.top : restY;
+        [table setContentOffset:CGPointMake(x, y) animated:NO];
+        [navigationView layoutIfNeeded];
+    }];
+    state.revealInFlight = NO;
+    if (!collapsed) {
+        ApolloLog(@"[NativeSearch] Search Bars hidden: the bar would not collapse (bar=%.1f)", barHeight);
+        return;
+    }
+    state.concealCount += 1;
+    state.lastConcealTime = now;
+    ApolloLog(@"[NativeSearch] Search Bars hidden: tucked the bar away (y=%.1f adjTop=%.1f)",
+              table.contentOffset.y, table.adjustedContentInset.top);
+}
+
+// Nothing promises another offset change once a fold settles, so poll for it.
+// A layout still unsettled after 2s is not a fold: stop until the next change.
+static void NSBScheduleConcealRecheck(UIViewController *vc, UIScrollView *table) {
+    ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
+    if (state.concealRecheckPending) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - state.concealRecheckStart > 3.0) state.concealRecheckStart = now;
+    else if (now - state.concealRecheckStart > 2.0) return;
+    state.concealRecheckPending = YES;
+    NSUInteger generation = state.generation;
+    __weak UIViewController *weakVC = vc;
+    __weak UIScrollView *weakTable = table;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIViewController *strongVC = weakVC;
+        UIScrollView *sv = weakTable;
+        if (!strongVC) return;
+        ApolloNativeSearchRestingState *current = NSBRestingStateForVC(strongVC);
+        current.concealRecheckPending = NO;
+        if (!sv.window || current.generation != generation) return;
+        NSBEnsureBarConcealedAtTop(strongVC, sv);
+    });
+}
+
 void ApolloNativeFeedSearchWillScrollToTop(UIScrollView *scrollView) {
     if (!ApolloNativeFeedSearchEnabled() || !scrollView) return;
     if (NSBUserIsScrolling(scrollView)) return;
@@ -1840,7 +1935,7 @@ void ApolloNativeFeedSearchFinishColumnMove(UIViewController *vc) {
     ApolloNativeSearchRestingState *state = NSBRestingStateForVC(vc);
     if (!state.columnMoveRevealed) return;
     state.columnMoveRevealed = NO;
-    if (NSBSearchBarKeptHidden(vc)) return;   // Search Bars: Hidden until the user pulls
+    if (NSBSearchBarKeptHidden() && !state.userOpenedBar) return;
     UIScrollView *table = NSBTableForVC(vc);
     UINavigationItem *navItem = vc.navigationItem;
     UISearchController *sc = navItem.searchController;
@@ -1925,6 +2020,7 @@ static void NSBScheduleRevealCheck(UIScrollView *table) {
         }
         NSBApplyScrollAwayPolicy(strongVC, sv);
         NSBEnsureBarRevealedAtTop(strongVC, sv);
+        NSBEnsureBarConcealedAtTop(strongVC, sv);
     });
 }
 
@@ -2042,6 +2138,9 @@ static void NSBViewWillDisappear(UIViewController *vc) {
     session.controller = (UIViewController *)self;
     session.navigationBar = [(UIViewController *)self navigationController].navigationBar;
     NSBMarkSessionView(session.navigationBar, session);
+    // A Find search a push deactivated with nothing typed ends here, before
+    // the transition lays the bar out.
+    ApolloNativeFeedSearchEndIdleFindSearch((UIViewController *)self);
     NSBAttachNativeSearch((UIViewController *)self);
     NSBHideApolloToolbar((UIViewController *)self);
     UINavigationItem *navItem = [(UIViewController *)self navigationItem];
@@ -2101,7 +2200,8 @@ static void NSBViewWillDisappear(UIViewController *vc) {
     }
     UISearchController *reappearSC = navItem.searchController;
     if (reappearSC && !reappearSC.active && navItem.hidesSearchBarWhenScrolling &&
-        leftAtTop && !session.dismissWindow && !NSBSearchBarKeptHidden((UIViewController *)self)) {
+        leftAtTop && !session.dismissWindow &&
+        (!NSBSearchBarKeptHidden() || reappearState.userOpenedBar)) {
         navItem.hidesSearchBarWhenScrolling = NO;
         reappearState.reappearanceHold = YES;
         ApolloLog(@"[NativeSearch] re-appearance at top rest: holding the bar revealed through the transition");
@@ -2333,18 +2433,13 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
 - (BOOL)becomeFirstResponder {
     if (ApolloNativeFeedSearchEnabled()) {
         UIViewController *vc = NSBFeedVCForView((UIView *)self);
-        if (vc && NSBIsNativeSearchCommentsVC(vc) && vc.navigationItem.searchController == nil &&
-            NSBSearchBarTurnedOff(vc) && !ApolloReadBoolIvar(vc, "isSearching", NO)) {
-            // The ••• menu's Find in Comments with the bar turned off: attach it
-            // for this search only (ApolloNativeFeedSearchFindDismissed ends it).
-            objc_setAssociatedObject(vc, &kNSBSearchForFindKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            NSBAttachNativeSearch(vc);
-        }
+        // Search Bars Off: the ••• menu's Find in Comments gets a Find search.
+        // Apollo restoring a search of its own (isSearching) is not a way in.
+        if (vc && !ApolloReadBoolIvar(vc, "isSearching", NO)) ApolloNativeFeedSearchAttachFindSearch(vc);
         if (vc && NSBIsNativeSearchVC(vc) && vc.navigationItem.searchController != nil) {
             if (NSBIsNativeSearchCommentsVC(vc)) ApolloFindInCommentsGlassApolloFieldFocusRequested(vc);
-            UISearchController *searchController = vc.navigationItem.searchController;
-            if ([objc_getAssociatedObject(vc, &kNSBSearchForFindKey) boolValue] && !searchController.active)
-                ApolloNativeFeedSearchFindDismissed(vc);
+            // A Find search the bar could not open comes off again.
+            ApolloNativeFeedSearchEndIdleFindSearch(vc);
             return NO;
         }
     }
@@ -2353,9 +2448,29 @@ static void *NSBCommentJumpTableForController(UIViewController *vc) {
 
 %end
 
-void ApolloNativeFeedSearchFindDismissed(UIViewController *vc) {
-    if (!vc || ![objc_getAssociatedObject(vc, &kNSBSearchForFindKey) boolValue]) return;
-    objc_setAssociatedObject(vc, &kNSBSearchForFindKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+// MARK: - Find search: start and end
+
+BOOL ApolloNativeFeedSearchAttachFindSearch(UIViewController *vc) {
+    if (!vc || !ApolloNativeFeedSearchEnabled() || !NSBIsNativeSearchCommentsVC(vc)) return NO;
+    UINavigationItem *navItem = vc.navigationItem;
+    if (navItem.searchController) return YES;
+    if (!NSBSearchBarTurnedOff()) return NO;
+    objc_setAssociatedObject(vc, kNSBFindSearchKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // Saved before the attach writes anything to the item.
+    NSBApplyFindSearchPlacement(navItem);
+    NSBAttachNativeSearch(vc);
+    ApolloLog(@"[NativeSearch] Search Bars off: attached a Find search to %s", object_getClassName(vc));
+    return navItem.searchController != nil;
+}
+
+void ApolloNativeFeedSearchEndIdleFindSearch(UIViewController *vc) {
+    if (!NSBIsFindSearch(vc) || NSBSearchInUse(vc)) return;
+    objc_setAssociatedObject(vc, kNSBFindSearchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UINavigationItem *navItem = vc.navigationItem;
+    if (objc_getAssociatedObject(navItem.searchController.searchBar, kNSBNativeBarKey)) navItem.searchController = nil;
+    NSBRestoreFindSearchPlacement(navItem);
+    ApolloLog(@"[NativeSearch] Find search ended: detached it from %s", object_getClassName(vc));
+    // Search Bars changed during the search: put the screen's own bar back.
     NSBAttachNativeSearch(vc);
 }
 
@@ -2949,6 +3064,32 @@ static __attribute__((constructor)) void NSBPaletteSnapInstall(void) {
         ApolloLog(@"[NativeSearch] palette snap hook installed");
     } else {
         ApolloLog(@"[NativeSearch] palette snap hook NOT installed: selector missing");
+    }
+}
+
+// MARK: - Search Bars Hidden: an empty list still collapses the bar
+//
+// UIKit sizes the bar from the offset only while the list has content
+// (-_hasContentForBarInteractions: a non-zero contentSize). A feed still
+// loading at a push or at launch has none, so the bar is laid out open. With
+// Hidden, managed lists always report content and the bar comes in collapsed.
+%group NSBHiddenBarContent
+%hook UIScrollView
+
+- (BOOL)_hasContentForBarInteractions {
+    if (!NSBSearchBarKeptHidden() || objc_getAssociatedObject(self, kNSBFeedTableKey) == nil) return %orig;
+    return YES;
+}
+
+%end
+%end
+
+static __attribute__((constructor)) void NSBHiddenBarContentInstall(void) {
+    if (class_getInstanceMethod(UIScrollView.class, @selector(_hasContentForBarInteractions))) {
+        %init(NSBHiddenBarContent);
+        ApolloLog(@"[NativeSearch] Search Bars hidden content hook installed");
+    } else {
+        ApolloLog(@"[NativeSearch] Search Bars hidden content hook NOT installed: selector missing");
     }
 }
 

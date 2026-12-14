@@ -122,6 +122,9 @@ void ApolloLoadSearchBarPreferences(NSDictionary *persistentDomain) {
     sSearchBarModeExplicit = mode != nil;
     sSearchBarMode = ApolloValidatedSearchBarMode([mode respondsToSelector:@selector(integerValue)]
         ? [mode integerValue] : ApolloSearchBarModeOn);
+    // The search bar code reads sSearchBarMode alone (upstream #1899), so an
+    // old backup's per-screen choice carries over through the feed's setting.
+    if (!sSearchBarModeExplicit) sSearchBarMode = ApolloSearchBarModeForComments(NO);
 }
 
 ApolloSearchBarMode ApolloSearchBarModeForComments(BOOL comments) {

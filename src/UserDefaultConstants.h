@@ -417,10 +417,8 @@ static NSString *const UDKeyShowFindInCommentsBar = @"ShowFindInCommentsBar";
 // iPhone Duo: a Reply button in the side rail on threads, running the ••• menu's
 // own Reply (ApolloDuoSplitView.xm). Default YES.
 static NSString *const UDKeyDuoRailReplyButton = @"DuoRailReplyButton";
-// Liquid Glass, iOS 26+. The feed's search bar and a thread's Find in Comments
-// bar: ApolloSearchBarMode (On, Hidden until pulled down at the top, Off). Off
-// keeps no search on the screen; the thread's ••• Find in Comments still opens
-// one. Default On. See ApolloSearchNativeBar.xm.
+// Liquid Glass, iOS 26+. ApolloSearchBarMode for the feed's search bar and Find
+// in Comments. Default On. See ApolloSearchNativeBar.xm.
 static NSString *const UDKeySearchBarMode = @"SearchBarMode";
 // iPad only, Liquid Glass only. When ON, forces the iOS 26 floating tab bar to
 // dock at the BOTTOM (classic tab bar) instead of the top-center pill, which on

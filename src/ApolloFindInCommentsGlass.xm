@@ -716,7 +716,7 @@ static NSArray<UIView *> *FGCustomViews(NSArray<UIBarButtonItem *> *items) {
 - (void)didDismissSearchController:(UISearchController *)searchController {
     // A push deactivates the search UI too; the search comes back with the screen.
     if (self.transitioning || !self.commentsVC) return;
-    ApolloNativeFeedSearchFindDismissed(self.commentsVC);
+    ApolloNativeFeedSearchEndIdleFindSearch(self.commentsVC);
 }
 
 // MARK: - Highlight bookkeeping
@@ -943,9 +943,12 @@ void ApolloFindInCommentsGlassApolloFieldFocusRequested(UIViewController *vc) {
 // runs its dock-to-keyboard presentation without going through the delegate.
 // With the native bar attached, route it to the palette instead.
 - (void)searchCommentsKeyCommandSelected {
+    // Search Bars Off: the shortcut gets a Find search, as the menu row does.
+    ApolloNativeFeedSearchAttachFindSearch(self);
     ApolloFindInCommentsGlassBridge *bridge = FGBridge(self, NO);
     if (bridge && self.navigationItem.searchController) {
         [bridge beginSearch];
+        ApolloNativeFeedSearchEndIdleFindSearch(self);
         return;
     }
     %orig;
