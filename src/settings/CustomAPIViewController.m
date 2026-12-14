@@ -3295,6 +3295,59 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     });
 }
 
+// Features → iPhone Duo → Posts: how Posts lays out on the flat display
+// in landscape, and how Post & Comments opens a link post.
+- (ApolloSettingsSection *)buildDuoLandscapeSection {
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSString *> *layouts = @[ @"Feed & Comments", @"Post & Comments" ];
+    ApolloSettingsRow *landscapeLayout =
+        [ApolloSettingsRow valueRowWithID:@"duo.landscapeLayout"
+                                   title:@"Landscape Layout"
+                                  detail:^NSString * { return layouts[sDuoLandscapeLayout == 1 ? 1 : 0]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.landscapeLayout"],
+                @"Landscape Layout", layouts, sDuoLandscapeLayout == 1 ? 1 : 0, ^(NSInteger picked) {
+                    NSInteger layout = picked == 1 ? 1 : 0;
+                    if (sDuoLandscapeLayout == layout) return;
+                    sDuoLandscapeLayout = layout;
+                    [NSUserDefaults.standardUserDefaults setInteger:layout forKey:UDKeyDuoLandscapeLayout];
+                    [weakSelf reloadRowWithID:@"duo.landscapeLayout"];
+                    [weakSelf visibilityDidChange];
+                    ApolloDuoSplitScheduleUpdate();
+                });
+        }];
+    NSArray<NSString *> *linkLoading = @[ @"Load Automatically", @"Tap to Load" ];
+    ApolloSettingsRow *linkPosts =
+        [ApolloSettingsRow valueRowWithID:@"duo.postLinks"
+                                   title:@"Link Posts"
+                                  detail:^NSString * { return linkLoading[sDuoPostLinksLoadAutomatically ? 0 : 1]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.postLinks"],
+                @"Link Posts", linkLoading, sDuoPostLinksLoadAutomatically ? 0 : 1, ^(NSInteger picked) {
+                    BOOL automatic = picked == 0;
+                    if (sDuoPostLinksLoadAutomatically == automatic) return;
+                    sDuoPostLinksLoadAutomatically = automatic;
+                    [NSUserDefaults.standardUserDefaults setBool:automatic forKey:UDKeyDuoPostLinksLoadAutomatically];
+                    [weakSelf reloadRowWithID:@"duo.postLinks"];
+                });
+        }];
+    linkPosts.visible = ^BOOL { return sDuoLandscapeLayout == 1; };
+    // Apollo's own General > Safari switch, shown here too: the link column
+    // follows it.
+    ApolloSettingsRow *readerMode =
+        [ApolloSettingsRow switchRowWithID:@"duo.alwaysUseReaderMode"
+                                     title:@"Always Use Reader Mode"
+                                      isOn:^BOOL { return [NSUserDefaults.standardUserDefaults boolForKey:UDKeyAlwaysUseReaderMode]; }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyAlwaysUseReaderMode];
+        }];
+    readerMode.visible = linkPosts.visible;
+
+    return [ApolloSettingsSection sectionWithTitle:@"Posts"
+                                            footer:@"With Split View on in landscape, Feed & Comments opens posts beside the feed, and Post & Comments shows the post itself beside its comments."
+                                              rows:@[ landscapeLayout, linkPosts, readerMode ]];
+}
+
 // Features → iPhone Duo → Sidebar (upstream #1765): the landscape feed sidebar.
 - (ApolloSettingsSection *)buildDuoSidebarSection {
     __weak typeof(self) weakSelf = self;
@@ -6644,6 +6697,7 @@ replacementString:(NSString *)string {
             footer:@"When enabled, partly folding the open portrait display puts fullscreen video above the fold and playback controls below it. Off by default."
             rows:@[tabletop]],
         openDisplay,
+        [self buildDuoLandscapeSection],
         sidebar
     ];
 }

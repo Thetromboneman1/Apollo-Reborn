@@ -8,6 +8,7 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
+#import "ApolloDuoSplitView.h"
 
 // =============================================================================
 // MARK: - Overview
@@ -1542,6 +1543,9 @@ static void InstallVolumeButtonUnmute(void) {
 - (void)cellNodeVisibilityEvent:(unsigned long long)event
                    inScrollView:(id)scrollView
                   withCellFrame:(CGRect)frame {
+    // Post & Comments folds this row away while the left column plays the
+    // post: its video sits out (no play, unmute or Picture in Picture).
+    if (ApolloDuoPostSplitSilencesHeader(self)) return;
     id richMediaNode = GetIvarObject(self, "richMediaNode");
     // PiP first: it may take over (scroll-away) or restore (scroll-back) on
     // this event. YES = PiP owns this cell's player and %orig must be skipped
@@ -1637,6 +1641,9 @@ static BOOL PlayerWasDeliberatelyStopped(AVPlayer *player);
 // unmute toggle) since it's a native bug fix.
 // ---------------------------------------------------------------------------
 - (void)unpauseAllAVPlayersNotificationReceivedWithNotification:(id)notification {
+    // A folded comments media row (Post & Comments) stays paused, Apollo's own
+    // resume included; Back or Split View off resumes it.
+    if (ApolloDuoPostSplitSilencesHeader(self)) return;
     %orig;
 
     // Only fix for comments header videos
