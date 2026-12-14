@@ -142,6 +142,8 @@ Class ApolloClassUINavigationBarTitleControl;
 Class ApolloClassUIScrollEdgeEffectStyle;
 Class ApolloClassUIViewReservedRegionKind;
 Class ApolloClassUserCommentsViewController;
+Class ApolloClassYouTubePlayerController;
+Class ApolloClassYouTubeWebView;
 
 // Bumped once per image ObjC finishes mapping (and once per image already
 // loaded when the callback is registered). Lazy accessors for classes that may
@@ -296,6 +298,8 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassUIScrollEdgeEffectStyle = objc_getClass("UIScrollEdgeEffectStyle");
     ApolloClassUIViewReservedRegionKind = objc_getClass("UIViewReservedRegionKind");
     ApolloClassUserCommentsViewController = objc_getClass("_TtC6Apollo26UserCommentsViewController");
+    ApolloClassYouTubePlayerController = objc_getClass("_TtC6Apollo23YouTubePlayerController");
+    ApolloClassYouTubeWebView = objc_getClass("_TtC6Apollo14YouTubeWebView");
 }
 
 Class ApolloTUIVariantSelectorViewClass(void) {
