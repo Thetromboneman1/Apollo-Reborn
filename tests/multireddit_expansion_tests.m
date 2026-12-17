@@ -3,6 +3,9 @@
 #import <dispatch/dispatch.h>
 #define ApolloLog(...) do {} while (0)
 #define ApolloLogDebug(...) do {} while (0)
+// The table hooks log through os_log directly.
+#import <os/log.h>
+static inline os_log_t ApolloFixLog(void) { return OS_LOG_DEFAULT; }
 
 typedef NSInteger UITableViewRowAnimation;
 

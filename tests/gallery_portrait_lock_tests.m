@@ -99,10 +99,11 @@ static BOOL __attribute__((unused)) ApolloDuoSplitIsUnfolded(void) {
 @interface UICollectionViewCell : UIView @end
 @implementation UICollectionViewCell @end
 @interface ApolloGalleryViewerCell : UICollectionViewCell
+@property (nonatomic) NSUInteger pauses;
 - (void)pausePlayback;
 @end
 @implementation ApolloGalleryViewerCell
-- (void)pausePlayback {}
+- (void)pausePlayback { ++self.pauses; }
 @end
 @interface UICollectionView : UIView
 @property (nonatomic, copy) NSArray *visibleCells;
@@ -136,12 +137,15 @@ static BOOL __attribute__((unused)) ApolloDuoSplitIsUnfolded(void) {
 @interface ApolloGalleryImageViewer : TestController
 #include "GalleryRotationProperties.inc"
 @property (nonatomic) BOOL isDismissing;
+@property (nonatomic) BOOL embedded;
+@property (nonatomic) BOOL showsOnePost;
 @property (nonatomic, strong) ApolloGalleryItem *item;
 @property (nonatomic, strong) UICollectionView *collectionView;
 @property (nonatomic, strong) TestLayout *layout;
 @property (nonatomic) CGSize lastLaidOutPageSize;
 @property (nonatomic) NSUInteger requests;
 @property (nonatomic) UIInterfaceOrientation requestedOrientation;
+- (void)pausePlayback;
 - (void)apollo_updateRotationOffer;
 - (void)apollo_hideRotationOffer;
 - (void)apollo_rotateOfferTapped;
@@ -245,6 +249,10 @@ static void FoldedBehavior(void) {
     v.isDismissing = YES; [v apollo_updateRotationOffer]; FinishHides();
     [v apollo_rotateOfferTapped];
     Check(v.rotateOfferHost.hidden && v.requests == 0, @"dismissing viewer neither offers nor rotates");
+    v = Viewer(); v.embedded = YES; [v apollo_updateRotationOffer];
+    Check(v.rotateOfferHost.hidden, @"a viewer embedded in another screen never offers rotation");
+    v = Viewer(); v.showsOnePost = YES; [v apollo_updateRotationOffer];
+    Check(v.rotateOfferHost.hidden, @"one post's full-screen pages never offer rotation");
 }
 static void UnfoldSuppression(void) {
     for (UIDeviceOrientation orientation = UIDeviceOrientationUnknown; orientation <= UIDeviceOrientationFaceDown; ++orientation) {
@@ -293,7 +301,11 @@ static void DismissalAndMissingObjects(void) {
     Check(v.requests == 0 && !v.isForciblyRotated, @"dismissal never restores portrait on inner display");
     unfolded = NO; [v viewWillDisappear:YES];
     Check(v.requests == 0, @"retired forced state stays retired after folding");
-    v = Viewer(); v.isForciblyRotated = YES; [v viewWillDisappear:YES];
+    v = Viewer(); v.isForciblyRotated = YES;
+    ApolloGalleryViewerCell *page = [ApolloGalleryViewerCell new];
+    v.collectionView.visibleCells = @[page, [UICollectionViewCell new]];
+    [v viewWillDisappear:YES];
+    Check(page.pauses == 1, @"leaving the viewer pauses its visible page");
     Check(v.requests == 0 && v.isForciblyRotated, @"share sheet does not restore portrait");
     v.isDismissing = YES; [v viewWillDisappear:YES];
     Check(v.requests == 1 && v.requestedOrientation == UIInterfaceOrientationPortrait, @"cover dismissal still restores portrait");
