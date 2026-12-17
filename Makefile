@@ -121,6 +121,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloGatedSubreddit.m \
     $(SRC_DIR)/ApolloShowHiddenPostsSettings.xm \
     $(SRC_DIR)/ApolloEmptyFeedNextPage.xm \
+    $(SRC_DIR)/ApolloPredictionsRegexReuse.xm \
     $(SRC_DIR)/ApolloPasscodeLockPrompt.xm \
     $(SRC_DIR)/ApolloWebTextDecoding.m \
     $(SRC_DIR)/ApolloNitterInstances.m \
