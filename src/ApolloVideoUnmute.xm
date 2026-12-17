@@ -8,8 +8,8 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "ApolloClasses.h"
-#import "ApolloDuoSplitView.h"
 #import "ApolloPiPPolicy.h"
+#import "ApolloDuoSplitView.h"
 
 // =============================================================================
 // MARK: - Overview
@@ -773,8 +773,7 @@ static void ActivatePlaybackAudioSession(void) {
     if (error) ApolloLogError(@"[VideoUnmute] setActive:YES error: %@", error);
 }
 
-// Feed mute-button indicator (design doc, "Feed mute-button indicator",
-// variant A): a small PiP badge on a feed video's mute button while it is
+// Feed mute-button indicator: a small PiP badge on a feed video's mute button while it is
 // silent because the card holds the sound (PiP Keeps Sound). It tells the user
 // why the video is silent; tapping the speaker still takes the sound.
 //
@@ -1079,7 +1078,7 @@ static BOOL UnmuteRichMediaNode(id richMediaNode, id videoNode) {
     // the hold-back gate above already declined the PiP Keeps Sound case.
     ApolloPiP_YieldAudioToPlayer(player, ApolloPiPSoundRequestAutomatic, ApolloPiP_CardHoldsSound());
     // Same for a YouTube video in system PiP: it pauses when an Apollo video
-    // deliberately takes the sound (design doc ruling; no setting).
+    // deliberately takes the sound.
     ApolloYTPiP_PauseForAppAudio(@"an Apollo video is being auto-unmuted");
 
     // Even when the player is already unmuted (e.g. re-entry from feed where
@@ -2231,6 +2230,12 @@ static void UnmuteInlineVideoForVolumeButton(void) {
         ApolloLog(@"[VideoUnmute] Volume button: the PiP card is playing with sound - leaving videos muted");
         return;
     }
+    // A YouTube video in system PiP is the one being turned up: the tap sent
+    // below would count as the user choosing a feed video, and pause it.
+    if (ApolloYTPiP_HoldsBackAutomaticUnmute()) {
+        ApolloLog(@"[VideoUnmute] Volume button: a YouTube video is playing in PiP - leaving videos muted");
+        return;
+    }
 
     __block id chosenNode = nil;
     __block AVPlayer *chosenPlayer = nil;
@@ -2590,7 +2595,7 @@ static BOOL PlayerWasDeliberatelyStopped(AVPlayer *player);
     // Whether the PiP card held the sound, read BEFORE %orig: Apollo's native
     // unmute (VideoSharingManager.setActiveAudioPlayer) mutes the card's
     // player inside %orig, so a reading taken afterwards would say the card
-    // never had it (Review Focus 2).
+    // never had it.
     BOOL pipHeldSound = ApolloPiP_CardHoldsSound();
     BOOL isFeedVideo = !ApolloReadBoolIvar(self, "isShownInCommentsHeader", NO);
     BOOL wasMutedAndPaused = playerForResume
@@ -3728,7 +3733,9 @@ static void ReapplyCommentsHeaderAfterPiPRelease(void) {
         // consumes it (ConsumePiPPendingCommentsHeader) — its applied mark
         // would otherwise stop that event from unmuting it. Leaving the post
         // clears the record.
-        if (!NodeViewIsInWindow(node)) {
+        // So does a header the open iPhone Duo folded away (still in a window,
+        // but paused and silent).
+        if (!NodeViewIsInWindow(node) || ApolloDuoPostSplitSilencesHeader(node)) {
             ApolloLog(@"[VideoUnmute] PiP released the sound - the comments header is off screen, it stays pending for its next visible event");
             return;
         }
@@ -4040,6 +4047,20 @@ void ApolloVideoUnmute_FeedVideoClosedOverFromPiP(id richMediaNode, id videoNode
     MuteFeedVideoHandedBackFromPiP(node, vNode, player, YES);
 }
 
+// YES while a card's comments header is on screen: `richMediaNode` when the card
+// has one, else the tracked header showing its player or its post (a card opened
+// from the fullscreen button adopted the player and has no node of its own).
+// A header the open iPhone Duo folded away keeps its row in the window, but it is
+// silenced there, so it doesn't count.
+BOOL ApolloVideoUnmute_CommentsHeaderIsOnScreen(id richMediaNode, AVPlayer *player, id cardLink) {
+    id node = richMediaNode;
+    if (!node && (RichMediaNodeContainsPlayer(sCommentsRichMediaNode, player)
+                  || (cardLink && ObjectsMatch(ApolloObjectIvar(sCommentsRichMediaNode, "link"), cardLink)))) {
+        node = sCommentsRichMediaNode;
+    }
+    return node && NodeViewIsInWindow(node) && !ApolloDuoPostSplitSilencesHeader(node);
+}
+
 // A comments-origin card closed (not handed back): "Unmute Videos in Comments"
 // decides whether its header gets the sound (ApolloPiPHeaderMutedAfterCardClose:
 // Always → yes; Remember from Full Screen → follows the card; Default → no).
@@ -4109,12 +4130,8 @@ void ApolloVideoUnmute_CommentsHeaderAfterPiPClose(id richMediaNode, AVPlayer *p
         return;
     }
 
-    UIView *view = nil;
-    if ([richMediaNode respondsToSelector:@selector(isNodeLoaded)]
-        && ((BOOL (*)(id, SEL))objc_msgSend)(richMediaNode, @selector(isNodeLoaded))) {
-        view = ((UIView *(*)(id, SEL))objc_msgSend)(richMediaNode, @selector(view));
-    }
-    if (headerPlayer && view.window && sPresentedMediaPageVC == nil) {
+    if (headerPlayer && sPresentedMediaPageVC == nil
+        && ApolloVideoUnmute_CommentsHeaderIsOnScreen(richMediaNode, headerPlayer, cardLink)) {
         ApolloLog(@"[PiP] Comments card closed - header is on screen, it gets the sound now (mode=%ld, cardMuted=%d)",
                   (long)sUnmuteCommentsVideos, (int)cardMuted);
         ClearHeaderUnmuteAfterPiPClose();

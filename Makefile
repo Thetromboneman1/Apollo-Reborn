@@ -121,6 +121,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloGatedSubreddit.m \
     $(SRC_DIR)/ApolloShowHiddenPostsSettings.xm \
     $(SRC_DIR)/ApolloEmptyFeedNextPage.xm \
+    $(SRC_DIR)/ApolloPredictionsRegexReuse.xm \
     $(SRC_DIR)/ApolloPasscodeLockPrompt.xm \
     $(SRC_DIR)/ApolloWebTextDecoding.m \
     $(SRC_DIR)/ApolloNitterInstances.m \
@@ -278,6 +279,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloLiquidGlass.xm \
     $(SRC_DIR)/ApolloFrameRate.m \
     $(SRC_DIR)/ApolloNavigationActions.xm \
+    $(SRC_DIR)/ApolloNavigationMenuHold.m \
     $(SRC_DIR)/ApolloNavigationTitlePresentation.xm \
     $(SRC_DIR)/ApolloTabBarTitles.xm \
     $(SRC_DIR)/ApolloTabBarStyle.xm \
@@ -432,6 +434,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloJumpBarSuggestionTint.xm \
     $(SRC_DIR)/ApolloJumpBarTitle.xm \
     $(SRC_DIR)/ApolloSubredditSwitcherSheet.xm \
+    $(SRC_DIR)/ApolloSubredditSwitcherHold.xm \
     $(SRC_DIR)/ApolloSearchHeaderOverlapFix.xm \
     $(SRC_DIR)/ApolloSearchTabFixes.xm \
     $(SRC_DIR)/ApolloSearchLandingViewController.m \

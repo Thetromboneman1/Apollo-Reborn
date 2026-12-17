@@ -81,11 +81,20 @@ int main(void) { @autoreleasepool {
             Check([[original valueForHTTPHeaderField:@"Cookie"] isEqual:@"stale-cookie"], @"original request unchanged");
         }
     }
-    for (NSString *path in @[@"/searching", @"/search/extra", @"/r/ios/hot", @"/r/ios/search/extra", @"/user/Alice/m/dev/search.json",
+    for (NSString *path in @[@"/searching", @"/search/extra", @"/r/ios/top", @"/r/ios/search/extra", @"/user/Alice/m/dev/search.json",
         @"/user/alice/search", @"/api/search_reddit_names", @"/subreddits/mine/subscriber", @"/comments/abc", @"/"]) {
         Check(!ApolloWebJSONRequestIsSearchRead(@"GET", path), @"nearby reads aren't search");
         NSURLRequest *sent = ApolloWebJSONRewriteRequest(Request(path, ApolloWebJSONSyntheticBearerTokenForUsername(@"alice")));
         Check([sent.URL.host isEqual:@"www.reddit.com"], @"nearby reads keep the www cookie route");
+    }
+    // www refuses hot, new and rising for the cookie (#1657), so they go by the
+    // oauth route like search, still signed in with the cookie alone.
+    for (NSString *path in @[@"/hot", @"/r/ios/hot", @"/r/ios/new", @"/r/ios+mac/rising"]) {
+        Check(!ApolloWebJSONRequestIsSearchRead(@"GET", path), @"sorted feeds aren't search");
+        NSURLRequest *sent = ApolloWebJSONRewriteRequest(Request(path, ApolloWebJSONSyntheticBearerTokenForUsername(@"alice")));
+        Check([sent.URL.host isEqual:@"oauth.reddit.com"], @"hot, new and rising go by the oauth route");
+        Check(![sent valueForHTTPHeaderField:@"Authorization"] && [[sent valueForHTTPHeaderField:@"Cookie"] isEqual:@"session=alice"],
+              @"sorted feeds use the account's cookie, not a bearer");
     }
     for (NSString *method in @[@"POST", @"PUT", @"DELETE"]) {
         NSMutableURLRequest *write = Request(@"/search.json", ApolloWebJSONSyntheticBearerTokenForUsername(@"alice"));

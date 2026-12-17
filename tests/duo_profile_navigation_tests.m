@@ -135,6 +135,10 @@ static void ApolloDuoSplitNavigateProfile(__unused ApolloDuoSplitState *state,
 }
 
 static BOOL ApolloDuoSplitRouteSettingsRedditContent(__unused ApolloDuoSplitState *state, __unused UIViewController *page, __unused BOOL animated) { return NO; }
+// Links tapped inside a detail page have their own routing, which needs a live
+// view; no push under test comes from one.
+static BOOL ApolloDuoSplitPushOntoLinkSource(__unused ApolloDuoSplitState *state, __unused UINavigationController *nav,
+                                             __unused UIViewController *page, __unused BOOL animated) { return NO; }
 static void ApolloDuoResumeVideosAfterMove(__unused NSArray *controllers) {}
 static NSUInteger PromoteProfile(ApolloDuoSplitState *state) {
     UINavigationController *outer = state.outer;

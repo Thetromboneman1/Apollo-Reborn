@@ -2,6 +2,7 @@
 #import "ApolloDuoUIKitCompatibility.h"
 #import "ApolloNavigationActions.h"
 #import "ApolloNavigationActionsDiscovery.h"
+#import "ApolloNavigationMenuHold.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloActionMenu.h"
 #import "ApolloTranslation.h"
@@ -524,6 +525,11 @@ UIView *ApolloNavigationActionsMenuSourceView(UIView *action) {
     self.widthConstraint = [self.widthAnchor constraintEqualToConstant:44];
     self.widthConstraint.active = YES;
     [self addTarget:self action:@selector(reveal:) forControlEvents:UIControlEventTouchUpInside];
+    __weak typeof(self) weakSelf = self;
+    ApolloNavigationMenuHoldPreparePill(self, ^UIButton *{
+        ApolloNavigationActionsStrip *strip = weakSelf;
+        return strip.expanded || strip.owner.animator ? nil : strip.more;
+    });
     self.accessibilityLabel = @"Show navigation actions";
     self.accessibilityHint = @"Expands the page's buttons. Scrolling closes them.";
     [self remeasure];
@@ -1861,6 +1867,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
         UIView *source = ApolloNavigationActionsContentView(item);
         if (moderatorSlotWidth > 0.0) ApolloActionsPrepareModeratorButtons(source, moderatorSlotWidth);
         ApolloActionsApplyChromeToView(source, blueDone);
+        ApolloNavigationMenuHoldPrepareContent(source);
         ApolloNavigationActionsStrip *strip = [item.customView isKindOfClass:ApolloNavigationActionsStrip.class]
             ? (id)item.customView : nil;
         UIButton *more = strip.more ?: ApolloActionsFindMore(source);
@@ -2810,6 +2817,7 @@ static void ApolloActionsUpdateBarButtonAccents(void) {
     if (!back) ApolloActionsAccentSystemItem(item);
     %orig(item, delegate, back, breadcrumb);
     objc_setAssociatedObject(self, &kActionsBackButtonKey, back ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ApolloNavigationMenuHoldPrepareBarButton((UIControl *)self, item);
     ApolloActionsUpdateBackAccent((UIView *)self);
 }
 - (void)willMoveToWindow:(UIWindow *)window {
@@ -3229,19 +3237,37 @@ static BOOL ApolloActionsIsSystemMoreItem(UIBarButtonItem *item) {
     BOOL isolate = decorate && back && IsLiquidGlass() && sCollapseNavigationActions &&
         ApolloActionsHasTrailingTabRail() && !tabs.presentedViewController;
     BOOL managed = [objc_getAssociatedObject(item, &kActionsDuoBackItemKey) boolValue];
+    BOOL changed = NO;
     // Mark UIKit's generated Back item, rather than supplying a replacement
     // navigation item (which would lose its native title/history behavior).
     if (@available(iOS 26.0, *)) {
         if (isolate && (managed || !item.hidesSharedBackground)) {
             objc_setAssociatedObject(item, &kActionsDuoBackItemKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if (!item.hidesSharedBackground) item.hidesSharedBackground = YES;
+            changed = !managed;
         } else if (managed) {
             objc_setAssociatedObject(item, &kActionsDuoBackItemKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             item.hidesSharedBackground = NO;
+            changed = YES;
         }
     }
     %orig(item, delegate, back, breadcrumb);
-    if (decorate) ApolloActionsUpdateBackGlass((UIView *)self, item);
+    if (!decorate) return;
+    if (changed) {
+        // UIKit configures more than one button per item, and changing
+        // hidesSharedBackground doesn't reconfigure the one on screen. Update
+        // every mounted button for this item, or Back is left with no bubble.
+        NSMutableArray<UIView *> *buttons = [NSMutableArray array];
+        for (UIWindow *window in ApolloAllWindows()) ApolloActionsCollectBarButtons(window, buttons);
+        for (UIView *button in buttons) {
+            if (button != (UIView *)self && ((_UIButtonBarButton *)button).visualProvider.barButtonItem == item) {
+                ApolloLog(@"[NavigationActions] Back glass %@ on mounted button %p (configured %p)",
+                          managed ? @"removed" : @"moved", button, self);
+                ApolloActionsUpdateBackGlass(button, item);
+            }
+        }
+    }
+    ApolloActionsUpdateBackGlass((UIView *)self, item);
 }
 %end
 %end

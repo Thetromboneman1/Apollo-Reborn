@@ -15,8 +15,8 @@ source = (root / 'src/ApolloGalleryImageViewer.m').read_text()
 def between(start, end):
     begin = source.index(start)
     return source[begin:source.index(end, begin)]
-def method(signature):
-    begin = source.index(signature)
+def method(signature, after=0):
+    begin = source.index(signature, after)
     opening = source.index('{', begin)
     depth = 1
     end = opening + 1
@@ -24,6 +24,10 @@ def method(signature):
         depth += (source[end] == '{') - (source[end] == '}')
         end += 1
     return source[begin:end]
+# The page cell has a -pausePlayback of its own, earlier in the file.
+def viewer_method(signature):
+    viewer = source.index('@implementation ApolloGalleryImageViewer')
+    return method(signature, viewer)
 (output / 'GalleryRotationProperties.inc').write_text(between(
     '@property (nonatomic, strong) UIButton *rotateOfferButton;',
     '@property (nonatomic, strong) UIPanGestureRecognizer *dismissPan;'))
@@ -37,6 +41,7 @@ layout = between('- (void)viewDidLayoutSubviews {\n    [super viewDidLayoutSubvi
 (output / 'GalleryRotationLifecycle.inc').write_text(
     method('- (void)viewDidAppear:(BOOL)animated') + '\n' +
     method('- (void)viewWillDisappear:(BOOL)animated') + '\n' +
+    viewer_method('- (void)pausePlayback {') + '\n' +
     layout + '    [self apollo_layoutChrome];\n}\n')
 PY
 

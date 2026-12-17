@@ -39,6 +39,8 @@ static NSHTTPURLResponse *nextResponse;
 @interface RDKClient : NSObject
 - (id)taskWithMethod:(NSString *)method path:(NSString *)path parameters:(id)parameters completion:(Completion)completion;
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(id)completionHandler;
+- (id)addFriendWithUsername:(id)username completion:(id)completion;
+- (id)removeFriendWithUsername:(id)username completion:(id)completion;
 @end
 @implementation RDKClient
 - (id)taskWithMethod:(NSString *)method path:(NSString *)path parameters:(id)parameters completion:(Completion)completion {
@@ -50,7 +52,16 @@ static NSHTTPURLResponse *nextResponse;
     (void)request; (void)completionHandler;
     return nil;
 }
+- (id)addFriendWithUsername:(id)username completion:(id)completion { (void)username; (void)completion; return nil; }
+- (id)removeFriendWithUsername:(id)username completion:(id)completion { (void)username; (void)completion; return nil; }
 @end
+// The logged-out token request's device ID and API-Key-Free friend writes: no
+// request here is either, and nothing in this harness sends them.
+static id ApolloRedditTrackingTokenParameters(id parameters) { return parameters; }
+static BOOL ApolloWebJSONSendFriendWrite(RDKClient *client, id username, BOOL add, id completion, id *outTask) {
+    (void)client; (void)username; (void)add; (void)completion; (void)outTask;
+    return NO;
+}
 // These tests isolate response-shape handling. Session-state behavior is
 // covered separately in session_expiry_tests.m.
 static BOOL ApolloWebJSONShouldActForClient(RDKClient *client) { (void)client; return NO; }

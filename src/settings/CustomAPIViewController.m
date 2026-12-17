@@ -21,6 +21,7 @@
 #import "settings/ApolloPollSettingsViewController.h"
 #import "ApolloOfflineMode.h"
 #import "settings/ApolloSettingsRouter.h"
+#import "settings/ApolloSettingsSearch.h"
 #import "InfoRowSettingsViewController.h"
 #import "ApolloWebSessionLoginViewController.h"
 #import "ApolloDirectChatWeb.h"
@@ -2832,6 +2833,7 @@ typedef NS_ENUM(NSInteger, Tag) {
             cell.accessoryView = ApolloSettingsMenuButton(@"Search Bars", searchBarTitles[current],
                 searchBarTitles, current, ^(NSInteger picked) {
                     ApolloSaveSearchBarMode(NSUserDefaults.standardUserDefaults, (ApolloSearchBarMode)picked);
+                    ApolloSettingsSearchSearchBarModeDidChange();
                     [weakSelf reloadRowWithID:@"interface.searchBars"];
                 });
             [weakSelf apollo_applyPrimaryTextColorToCell:cell];

@@ -52,7 +52,14 @@ static NSTimeInterval ApolloWebJSONRouteCooldownRemaining(NSString *account, NSS
 static void ApolloWebJSONRouteHealthNoteSuccess(NSString *account, NSString *method, NSString *path, ApolloWebJSONRoute route, NSTimeInterval now) {
     (void)account; (void)method; (void)path; (void)route; (void)now;
 }
-static void ApolloWebJSONInvalidateOAuthBearerForAccount(NSString *username, NSString *bearer) { (void)username; (void)bearer; }
+// Every read here is a cookie read, so no bearer is ever refused.
+typedef NS_ENUM(NSInteger, ApolloRedditTokenClient) {
+    ApolloRedditTokenClientWeb = 0,
+    ApolloRedditTokenClientAndroidApp,
+};
+static BOOL ApolloRedditTokenRejected(NSString *username, ApolloRedditTokenClient client, NSString *bearer, BOOL backOff) {
+    (void)username; (void)client; (void)bearer; (void)backOff; return NO;
+}
 static void ApolloWebJSONNoteWebBearerResponse(NSURLRequest *request, NSHTTPURLResponse *response) { (void)request; (void)response; }
 static void ApolloWebJSONRecordRateLimit(NSString *username, NSURLRequest *request, NSHTTPURLResponse *response) {
     (void)username; (void)request; (void)response;
