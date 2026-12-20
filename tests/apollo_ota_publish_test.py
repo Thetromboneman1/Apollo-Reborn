@@ -28,8 +28,10 @@ ACCOUNT = "acc1"
 
 
 class FakeCloudflare:
-    def __init__(self, with_template=True, reusable=False):
+    def __init__(self, with_template=True, reusable=False, existing_bypass_app=False):
         self.calls: list[tuple[str, str, bytes | None]] = []
+        self.existing_bypass_app = existing_bypass_app
+        self.access_updated: dict | None = None
         self.uploads: dict[str, bytes] = {}
         self.with_template = with_template
         self.reusable = reusable
@@ -57,8 +59,18 @@ class FakeCloudflare:
         if path == f"/accounts/{ACCOUNT}/access/organizations":
             return self.ok({"auth_domain": "corn.cloudflareaccess.com"})
         if path.startswith(f"/accounts/{ACCOUNT}/access/apps?"):
-            apps = [{"id": "fb", "domain": "facebook-ota.corn.workers.dev/abc", "aud": "fbaud"}] if self.with_template else []
+            # The download app is listed first, as on the real account.
+            apps = [{"id": "fbdl", "domain": "facebook-ota.corn.workers.dev/abc/dl", "aud": "fbdlaud"},
+                    {"id": "fb", "domain": "facebook-ota.corn.workers.dev/abc", "aud": "fbaud"}] if self.with_template else []
+            if self.existing_bypass_app:
+                apps.append({"id": "mine", "domain": "apollo-ota.corn.workers.dev/install", "aud": "apolloaud"})
             return self.ok(apps)
+        if path in (f"/accounts/{ACCOUNT}/access/apps/fbdl/policies", f"/accounts/{ACCOUNT}/access/apps/mine/policies"):
+            return self.ok([{"id": "byp", "name": "Downloads", "decision": "bypass", "precedence": 1,
+                             "include": [{"everyone": {}}], "exclude": [], "require": []}])
+        if path == f"/accounts/{ACCOUNT}/access/apps/mine" and method == "PUT":
+            self.access_updated = json.loads(req.data)
+            return self.ok({"id": "mine", "aud": "apolloaud"})
         if path == f"/accounts/{ACCOUNT}/access/apps/fb/policies":
             policy = {"id": "pol1", "uid": "u", "name": "Me", "decision": "allow", "precedence": 1,
                       "include": [{"email": {"email": "me@example.com"}}], "exclude": [], "require": [],
@@ -149,6 +161,13 @@ class PublishTests(unittest.TestCase):
         cf = FakeCloudflare(reusable=True)
         self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 0)
         self.assertEqual(cf.access_created["policies"], [{"id": "pol1", "precedence": 1}])
+
+    def test_a_bypass_rule_is_never_copied_and_an_open_install_page_is_repaired(self):
+        cf = FakeCloudflare(existing_bypass_app=True)
+        self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 0)
+        self.assertIsNone(cf.access_created)
+        self.assertEqual([p["decision"] for p in cf.access_updated["policies"]], ["allow"])
+        self.assertEqual(cf.access_updated["domain"], "apollo-ota.corn.workers.dev/install")
 
     def test_without_an_existing_ota_access_app_it_stops_instead_of_guessing(self):
         cf = FakeCloudflare(with_template=False)

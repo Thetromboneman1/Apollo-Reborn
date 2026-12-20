@@ -153,6 +153,30 @@ def worker_host(cf: Cloudflare, account: str) -> str:
     return f"{WORKER}.{sub}.workers.dev"
 
 
+def _sign_in_policies(cf: Cloudflare, account: str, app: dict) -> list[dict]:
+    """The app's allow/deny rules in order, or [] when none of them asks anyone to sign in.
+
+    A "bypass" rule lets everyone through without signing in, so Cloudflare
+    sends the worker no Access token and /install answers Forbidden. The
+    Facebook worker has one on its /dl downloads; it must never be copied.
+    """
+    policies = cf.call("GET", f"/accounts/{account}/access/apps/{app['id']}/policies") or []
+    kept = [p for p in sorted(policies, key=lambda p: p.get("precedence", 0))
+            if p.get("decision") in ("allow", "deny")]
+    return kept if any(p.get("decision") == "allow" for p in kept) else []
+
+
+def _copy_policies(policies: list[dict]) -> list[dict]:
+    copied = []
+    for index, policy in enumerate(policies, start=1):
+        if policy.get("reusable"):
+            copied.append({"id": policy["id"], "precedence": index})
+        else:
+            copied.append({key: policy[key] for key in ("name", "decision", "include", "exclude", "require")
+                           if key in policy} | {"precedence": index})
+    return copied
+
+
 def ensure_access(cf: Cloudflare, account: str, host: str) -> tuple[str, str]:
     org = cf.call("GET", f"/accounts/{account}/access/organizations") or {}
     auth_domain = org.get("auth_domain")
@@ -162,28 +186,34 @@ def ensure_access(cf: Cloudflare, account: str, host: str) -> tuple[str, str]:
     domain = f"{host}/install"
     apps = cf.call("GET", f"/accounts/{account}/access/apps?per_page=100") or []
     mine = next((a for a in apps if a.get("domain") == domain), None)
-    if mine:
+    if mine and _sign_in_policies(cf, account, mine):
         return team, mine["aud"]
-    template = next((a for a in apps if "facebook-ota" in str(a.get("domain", ""))), None) \
-        or next((a for a in apps if "-ota." in str(a.get("domain", ""))), None)
+
+    # Copy the sign-in rules of another install page: Facebook's first, then any
+    # other *-ota worker, page apps (no /dl download path) before the rest.
+    def rank(app: dict) -> tuple[int, int]:
+        app_domain = str(app.get("domain", ""))
+        return (0 if "facebook-ota" in app_domain else 1, 1 if "/dl" in app_domain else 0)
+    candidates = sorted((a for a in apps if "-ota." in str(a.get("domain", "")) and a is not mine), key=rank)
+    template, policies = None, []
+    for candidate in candidates:
+        policies = _sign_in_policies(cf, account, candidate)
+        if policies:
+            template = candidate
+            break
     if not template:
-        raise SetupError("No existing *-ota Access app to copy the sign-in rules from. Create an Access app for "
-                         f"{domain} in Zero Trust, then rerun.")
-    policies = cf.call("GET", f"/accounts/{account}/access/apps/{template['id']}/policies") or []
-    if not policies:
-        raise SetupError(f"The Access app for {template.get('domain')} has no policies to copy.")
-    copied = []
-    for index, policy in enumerate(sorted(policies, key=lambda p: p.get("precedence", 0)), start=1):
-        if policy.get("reusable"):
-            copied.append({"id": policy["id"], "precedence": index})
-        else:
-            copied.append({key: policy[key] for key in ("name", "decision", "include", "exclude", "require")
-                           if key in policy} | {"precedence": index})
+        raise SetupError("No existing *-ota Access app with a sign-in (Allow) rule to copy. Create an Access app for "
+                         f"{domain} in Zero Trust with an Allow rule for your email, then rerun.")
+    copied = _copy_policies(policies)
+    body = {"name": "Apollo install", "domain": domain, "type": "self_hosted",
+            "session_duration": "720h", "app_launcher_visible": False, "policies": copied}
+    if mine:
+        log(f"OTA: {domain} let people through without signing in; copying {len(copied)} sign-in rule(s) "
+            f"from {template.get('domain')}.")
+        updated = cf.call("PUT", f"/accounts/{account}/access/apps/{mine['id']}", body) or {}
+        return team, updated.get("aud") or mine["aud"]
     log(f"OTA: protecting {domain} with Access, copying {len(copied)} rule(s) from {template.get('domain')}.")
-    created = cf.call("POST", f"/accounts/{account}/access/apps", {
-        "name": "Apollo install", "domain": domain, "type": "self_hosted",
-        "session_duration": "720h", "app_launcher_visible": False, "policies": copied,
-    })
+    created = cf.call("POST", f"/accounts/{account}/access/apps", body)
     return team, created["aud"]
 
 
