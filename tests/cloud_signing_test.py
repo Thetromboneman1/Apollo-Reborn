@@ -209,6 +209,20 @@ class KeyItemTests(unittest.TestCase):
         self.assertIn("BEGIN PRIVATE KEY", key.private_key_pem)
         self.assertIn(["op", "read", "op://v1/k1/f1"], op.calls)
 
+    def test_issuer_in_notes_and_key_id_from_file_name_are_found(self):
+        item = {"id": "k1", "vault": {"id": "v1"}, "files": [{"id": "f1", "name": "AuthKey_ABCDE12345.p8"}],
+                "fields": [{"id": "notesPlain", "label": "notesPlain", "value": f"Issuer: {ISSUER}\nfrom App Store Connect"}]}
+        key = asc.load_asc_key(asc.Vault("Apollo Cloud", FakeOp({"ASC API Key": item}, {"f1": EC_PEM})))
+        self.assertEqual((key.key_id, key.issuer_id), ("ABCDE12345", ISSUER))
+
+    def test_missing_issuer_lists_field_names_not_values(self):
+        item = key_item()
+        item["fields"] = item["fields"][:1]
+        with self.assertRaises(asc.SetupError) as raised:
+            asc.load_asc_key(asc.Vault("Apollo Cloud", FakeOp({"ASC API Key": item}, {"f1": EC_PEM})))
+        self.assertIn("Issuer ID. Filled-in fields it has: username; attachments: AuthKey_ABCDE12345.p8", str(raised.exception))
+        self.assertNotIn("ABCDE12345,", str(raised.exception))
+
     def test_missing_attachment_is_a_clear_setup_error(self):
         op = FakeOp({"ASC API Key": key_item(with_file=False)})
         with self.assertRaisesRegex(asc.SetupError, "AuthKey .p8"):

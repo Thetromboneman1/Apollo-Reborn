@@ -57,6 +57,8 @@ PROFILE_NAME = "Apollo Cloud"
 CERT_RENEW_DAYS = 30
 PROFILE_RENEW_DAYS = 14
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+UUID_ANYWHERE = re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
+KEY_ID_ANYWHERE = re.compile(r"\b[A-Z0-9]{10}\b")
 KEY_ID_RE = re.compile(r"^[A-Z0-9]{10}$")
 
 
@@ -191,9 +193,18 @@ def load_asc_key(vault: Vault) -> AscKey:
     key_id = field_value(item, "key id", "keyid", "username")
     if not key_id or not KEY_ID_RE.match(key_id):
         key_id = next((v for v in values if KEY_ID_RE.match(v)), None)
+    if not key_id:
+        # e.g. typed into the notes, or the .p8 file name AuthKey_<KEYID>.p8
+        names = [str(f.get("name", "")) for f in item.get("files", [])]
+        for text in values + names:
+            match = re.search(r"AuthKey_([A-Z0-9]{10})\.p8", text) or (
+                KEY_ID_ANYWHERE.search(text) if "BEGIN" not in text else None)
+            if match:
+                key_id = match.group(1) if match.re.groups else match.group(0)
+                break
     issuer = field_value(item, "issuer id", "issuer", "issuerid")
     if not issuer or not UUID_RE.match(issuer):
-        issuer = next((v for v in values if UUID_RE.match(v)), None)
+        issuer = next((m.group(0) for v in values for m in [UUID_ANYWHERE.search(v)] if m), None)
     pem = next((v for v in values if "BEGIN PRIVATE KEY" in v), None)
     if not pem:
         p8 = next((f for f in item.get("files", []) if str(f.get("name", "")).lower().endswith(".p8")), None)
@@ -201,7 +212,10 @@ def load_asc_key(vault: Vault) -> AscKey:
             pem = vault.read_file(item, p8)
     missing = [name for name, value in (("Key ID (username)", key_id), ("Issuer ID", issuer), ("AuthKey .p8 attachment", pem)) if not value]
     if missing:
-        raise SetupError(f"'{KEY_ITEM}' in 1Password is missing: {', '.join(missing)}.")
+        labels = [str(f.get("label") or f.get("id") or "?") for f in item.get("fields", []) if f.get("value")]
+        files = [str(f.get("name", "")) for f in item.get("files", [])]
+        raise SetupError(f"'{KEY_ITEM}' in 1Password is missing: {', '.join(missing)}. Filled-in fields it has: "
+                         f"{', '.join(labels) or 'none'}; attachments: {', '.join(files) or 'none'}.")
     return AscKey(key_id=key_id, issuer_id=issuer, private_key_pem=pem)
 
 
