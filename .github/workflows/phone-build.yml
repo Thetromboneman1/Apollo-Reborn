@@ -45,16 +45,38 @@ jobs:
     name: Check setup
     if: github.repository == 'Thetromboneman1/Apollo-Reborn'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+      APOLLO_CLOUD_VAULT: Apollo Cloud
     steps:
       - name: Require the 1Password service account token
-        env:
-          HAS_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN != '' }}
         run: |
-          if [[ "$HAS_TOKEN" != "true" ]]; then
+          if [[ -z "$OP_SERVICE_ACCOUNT_TOKEN" ]]; then
             echo "::error title=Missing OP_CLOUD_SIGNING_TOKEN::Add the 'Apollo Cloud GitHub' 1Password service account token as the repository secret OP_CLOUD_SIGNING_TOKEN (docs/cloud-phone-build.md, step 14)."
             exit 1
           fi
+
+      - name: Check out setup check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install 1Password CLI and Python crypto
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/op.zip" \
+            "https://cache.agilebits.com/dist/1P/op2/pkg/v${OP_VERSION}/op_linux_amd64_v${OP_VERSION}.zip"
+          unzip -q -o "$RUNNER_TEMP/op.zip" op -d "$RUNNER_TEMP/opbin"
+          echo "$RUNNER_TEMP/opbin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/opbin/op" --version
+          python3 -m pip install --quiet --user 'cryptography>=42,<47'
+        env:
+          OP_VERSION: 2.30.3
+
+      - name: Check 1Password, Apple and Cloudflare keys
+        run: python3 scripts/cloud/check_setup.py
 
   build:
     name: Build

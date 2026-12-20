@@ -61,7 +61,12 @@ page on Cloudflare serves it. CornMB is not involved.
     with these **Account** permissions: Workers Scripts: Edit, Workers KV
     Storage: Edit, Access: Apps and Policies: Edit.
 17. Save it in the `Apollo Cloud` vault as an **API Credential** titled
-    `Cloudflare API Token` (token in **credential**).
+    `Cloudflare API Token` (token in **credential**). Any single item whose
+    title contains "Cloudflare" also works.
+
+Every Phone build first runs a one-minute setup check (`scripts/cloud/check_setup.py`):
+it opens the vault and proves write access, signs in to App Store Connect and
+tests the Cloudflare token, so a missing key fails before the 40-minute build.
 
 The first run then does the rest by itself:
 

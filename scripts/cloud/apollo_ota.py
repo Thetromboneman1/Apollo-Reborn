@@ -75,13 +75,30 @@ class Cloudflare:
         return payload.get("result")
 
 
-def load_token(vault: Vault) -> str:
+def find_token_item(vault: Vault) -> dict:
+    """`Cloudflare API Token`, else the one vault item with "cloudflare" in its title."""
     item = vault.get(TOKEN_ITEM)
-    if item is None:
-        raise SetupError(f"Add an item named '{TOKEN_ITEM}' to the '{vault.name}' 1Password vault (setup step 17).")
-    token = field_value(item, "credential", "token", "password", "api token")
+    if item is not None:
+        return item
+    titles = [t for t in vault.list_titles() if "cloudflare" in t.lower()]
+    if len(titles) == 1:
+        log(f"OTA: using the Cloudflare token in '{titles[0]}'.")
+        return vault.get(titles[0])
+    if not titles:
+        raise SetupError(f"No Cloudflare token in the '{vault.name}' 1Password vault: add an API Credential "
+                         f"titled '{TOKEN_ITEM}' (setup step 22).")
+    raise SetupError(f"Several items in '{vault.name}' mention Cloudflare ({', '.join(titles)}); rename the one "
+                     f"to use '{TOKEN_ITEM}'.")
+
+
+def load_token(vault: Vault) -> str:
+    item = find_token_item(vault)
+    token = field_value(item, "credential", "token", "password", "api token", "api key")
     if not token:
-        raise SetupError(f"'{TOKEN_ITEM}' has no credential/password field with the token in it.")
+        concealed = [f.get("value") for f in item.get("fields", []) if f.get("type") == "CONCEALED" and f.get("value")]
+        token = str(concealed[0]).strip() if len(concealed) == 1 else None
+    if not token:
+        raise SetupError(f"'{item.get('title', TOKEN_ITEM)}' has no credential/password field with the token in it.")
     return token
 
 
