@@ -6,7 +6,7 @@ This file is generated from the tracked repository tree. It is committed so
 the documentation record advances with implementation changes.
 
 - Repository: `Thetromboneman1/Apollo-Reborn`
-- Default branch: `thetromboneman1/eloquent-ptolemy-ckp1zl`
+- Default branch: `main`
 - Implementation fingerprint: `cdcac68361a6c43f`
 - Maintained documents: 70
 - Architecture assets: 5
