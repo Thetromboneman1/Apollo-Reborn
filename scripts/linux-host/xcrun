@@ -1,0 +1,54 @@
+#!/bin/bash
+# Linux stand-in for `xcrun --sdk macosx clang|clang++ ...` used by tests/run_*_tests.sh.
+# Compiles against GNUstep Foundation (libobjc2 + gnustep-base, ARC-capable) in /opt/gnustep.
+# Only an approximation of Apple's Foundation: a pass here is a good sign, not a guarantee.
+set -euo pipefail
+GS=/opt/gnustep
+args=()
+tool=""
+asan=0
+link=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --sdk|-sdk) shift 2; continue ;;
+        -f|--find) echo "/usr/bin/$2"; exit 0 ;;
+        --show-sdk-path) echo "$GS"; exit 0 ;;
+        clang|clang++|cc|c++)
+            if [ -z "$tool" ]; then tool="$1"; shift; continue; fi ;;
+        -framework) shift 2; continue ;;      # Foundation etc. come from the libs below
+        -fobjc-arc|-fobjc-weak) ;;            # supported by libobjc2
+        -fsanitize=*address*) asan=1 ;;
+        -c|-E|-S|-fsyntax-only) link=0 ;;
+    esac
+    args+=("$1"); shift
+done
+# Logos' substrate generator emits a Mach-O-only `.linker_option` directive
+# that the ELF assembler rejects: compile a copy without it, next to the
+# original so relative includes still resolve.
+cleanup=()
+for i in "${!args[@]}"; do
+    src="${args[$i]}"
+    case "$src" in *.m|*.mm|*.c|*.cc|*.cpp) ;; *) continue ;; esac
+    if [ -f "$src" ] && grep -q '\.linker_option' "$src"; then
+        copy="${src%.*}.linux.${src##*.}"
+        grep -v '\.linker_option' "$src" > "$copy"
+        args[$i]="$copy"
+        cleanup+=("$copy")
+    fi
+done
+case "$tool" in
+    clang|cc) cc=clang ;;
+    clang++|c++) cc=clang++ ;;
+    *) exec "$tool" "${args[@]}" ;;
+esac
+extra=()
+if [ "$asan" = 1 ] && [ "$link" = 1 ]; then extra+=("$GS/lib/apollo_asan_defaults.o"); fi
+status=0
+"$cc" -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1 \
+    -fobjc-runtime=gnustep-2.2 -fblocks -fexceptions -fobjc-exceptions -pthread \
+    -I"$GS/compat/include" -isystem "$GS/include" -include ApolloLinuxPrelude.h \
+    -Wno-unknown-warning-option -Wno-incompatible-function-pointer-types -Wno-error=incomplete-implementation -Wno-error=objc-protocol-method-implementation "-D__unused=__attribute__((unused))" \
+    "${args[@]}" ${extra[@]+"${extra[@]}"} \
+    -L"$GS/lib" -Wl,-rpath,"$GS/lib" -lapollolinuxcompat -lgnustep-base -lobjc -ldispatch -lcrypto -lm || status=$?
+if [ ${#cleanup[@]} -gt 0 ]; then rm -f "${cleanup[@]}"; fi
+exit $status
