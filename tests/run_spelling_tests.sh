@@ -33,7 +33,7 @@ static inline void MSHookMessageEx(Class cls, SEL selector, IMP replacement, IMP
 }
 ''')
 PY
-if ! "${THEOS:-/Users/corn/theos}/bin/logos.pl" "$test_build_dir/tests.xm" > "$test_build_dir/tests.mm"; then
+if ! "${THEOS:-$HOME/theos}/bin/logos.pl" "$test_build_dir/tests.xm" > "$test_build_dir/tests.mm"; then
     nl -ba "$test_build_dir/tests.xm" | sed -n '175,205p'
     exit 1
 fi
