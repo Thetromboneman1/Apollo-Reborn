@@ -76,6 +76,9 @@ KSCRASH_FILES := \
 # ApolloOfflineSessionHook.xm must stay first: its %ctor adds Offline Mode's URL
 # protocol to every NSURLSession as it's created, so it has to be installed
 # before any other module's %ctor builds a session.
+# ApolloHolidayButtons.xm and ApolloHolidayEffects.xm must stay before
+# ApolloThemeRuntime.xm and ApolloFlairColors.xm: those modules' ASImageNode and
+# flair hooks are outermost and step aside for the holiday art.
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloOfflineSessionHook.xm \
     $(SRC_DIR)/ApolloClasses.m \
@@ -292,6 +295,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloTabBarTitles.xm \
     $(SRC_DIR)/ApolloTabBarStyle.xm \
     $(SRC_DIR)/ApolloHolidayTabIcons.xm \
+    $(SRC_DIR)/ApolloHolidayArt.m \
+    $(SRC_DIR)/ApolloHolidayButtons.xm \
+    $(SRC_DIR)/ApolloHolidayEffects.xm \
+    $(SRC_DIR)/ApolloHolidayLights.xm \
     $(SRC_DIR)/ApolloScrollEdgePopFix.xm \
     $(SRC_DIR)/ApolloInterruptibleNavTransition.xm \
     $(SRC_DIR)/ApolloSystemBackSwipeGuard.xm \
