@@ -95,12 +95,21 @@ class Vault:
         self.name = name
         self._run = runner
 
-    def _op(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
-        result = self._run(["op", *args], capture_output=True, text=True)
+    def _op(self, *args: str, check: bool = True, stdin: str | None = None) -> subprocess.CompletedProcess:
+        # `op` treats any non-terminal stdin as a piped item template, and on
+        # CI runners stdin is a pipe. So every call gets an explicit stdin:
+        # the JSON template for creates, /dev/null for everything else.
+        if stdin is None:
+            result = self._run(["op", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        else:
+            result = self._run(["op", *args], capture_output=True, text=True, input=stdin)
         if check and result.returncode != 0:
             detail = (result.stderr or "").strip().splitlines()[-1:] or ["no detail"]
             raise SetupError(f"1Password `op {args[0]} {args[1] if len(args) > 1 else ''}` failed: {detail[0]}")
         return result
+
+    def _items(self) -> list[dict]:
+        return json.loads(self._op("item", "list", "--vault", self.name, "--format", "json").stdout or "[]")
 
     def get(self, title: str) -> dict | None:
         result = self._op("item", "get", title, "--vault", self.name, "--format", "json", check=False)
@@ -108,6 +117,14 @@ class Vault:
             err = (result.stderr or "").lower()
             if "isn't an item" in err or "not found" in err or "no item" in err:
                 return None
+            if "more than one item" in err:
+                # A save that created the new copy but couldn't delete the old
+                # one leaves two; the newest is the current one.
+                same = sorted((i for i in self._items() if i.get("title") == title),
+                              key=lambda i: str(i.get("updated_at", "")))
+                if same:
+                    return json.loads(self._op("item", "get", same[-1]["id"], "--vault", self.name,
+                                               "--format", "json").stdout)
             if "vault" in err and ("not found" in err or "isn't a vault" in err or "access" in err):
                 raise SetupError(
                     f"The build can't open the 1Password vault '{self.name}'. Check the vault name and that the "
@@ -116,20 +133,38 @@ class Vault:
         return json.loads(result.stdout)
 
     def list_titles(self) -> list[str]:
-        result = self._op("item", "list", "--vault", self.name, "--format", "json")
-        return [str(entry.get("title", "")) for entry in json.loads(result.stdout or "[]")]
+        return [str(entry.get("title", "")) for entry in self._items()]
 
     def read_file(self, item: dict, file_entry: dict) -> str:
         ref = f"op://{item['vault']['id']}/{item['id']}/{file_entry['id']}"
         return self._op("read", ref).stdout
 
+    def create(self, title: str, fields: dict[str, str], concealed: bool = True) -> dict:
+        template = {
+            "title": title,
+            "category": "SECURE_NOTE",
+            "fields": [{"id": label, "label": label, "type": "CONCEALED" if concealed else "STRING", "value": value}
+                       for label, value in fields.items()],
+        }
+        out = self._op("item", "create", "--vault", self.name, "--format", "json", stdin=json.dumps(template)).stdout
+        return json.loads(out) if out.strip() else {}
+
+    def delete(self, item_id: str) -> None:
+        self._op("item", "delete", item_id, "--vault", self.name)
+
     def save(self, title: str, fields: dict[str, str], existing: dict | None) -> None:
-        assignments = [f"{label}[concealed]={value}" for label, value in fields.items()]
+        """Replace an item: create the new copy first, then delete the old one,
+        so a failure part-way never loses what was stored (e.g. a private key)."""
+        merged: dict[str, str] = {}
         if existing:
-            self._op("item", "edit", existing["id"], "--vault", self.name, *assignments)
-        else:
-            self._op("item", "create", "--vault", self.name, "--category", "Secure Note",
-                     "--title", title, *assignments)
+            for entry in existing.get("fields", []):
+                label = entry.get("label") or entry.get("id")
+                if entry.get("value") and label and entry.get("purpose") is None and label != "notesPlain":
+                    merged[label] = str(entry["value"])
+        merged.update(fields)
+        self.create(title, merged)
+        if existing:
+            self.delete(existing["id"])
 
 
 def field_value(item: dict, *labels: str) -> str | None:

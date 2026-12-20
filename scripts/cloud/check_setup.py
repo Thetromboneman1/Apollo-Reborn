@@ -24,10 +24,11 @@ import apollo_ota  # noqa: E402
 def check_vault(vault: Vault) -> None:
     titles = vault.list_titles()
     log(f"1Password: vault '{vault.name}' opened ({len(titles)} item(s)).")
-    probe = "Apollo Cloud write check"
-    vault._op("item", "create", "--vault", vault.name, "--category", "Secure Note", "--title", probe,
-              "note[text]=Temporary item from the Phone build preflight; safe to delete.")
-    vault._op("item", "delete", probe, "--vault", vault.name)
+    created = vault.create("Apollo Cloud write check",
+                           {"note": "Temporary item from the Phone build preflight; safe to delete."}, concealed=False)
+    if not created.get("id"):
+        raise SetupError("1Password created the write-check item but returned no id.")
+    vault.delete(created["id"])
     log("1Password: the service account can write to the vault.")
 
 

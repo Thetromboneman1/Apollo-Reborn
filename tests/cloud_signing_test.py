@@ -48,9 +48,13 @@ class FakeOp:
         self.items = items or {}
         self.files = files or {}
         self.calls: list[list[str]] = []
+        self.inputs: list[str | None] = []
+        self.counter = 0
 
-    def __call__(self, argv, capture_output=True, text=True):
+    def __call__(self, argv, capture_output=True, text=True, stdin=None, input=None):
+        assert (stdin is None) != (input is None), "every op call needs an explicit stdin"
         self.calls.append(argv)
+        self.inputs.append(input)
         args = argv[1:]
         ok = lambda out="": subprocess.CompletedProcess(argv, 0, out, "")  # noqa: E731
         if args[:2] == ["item", "get"]:
@@ -59,27 +63,28 @@ class FakeOp:
                 return subprocess.CompletedProcess(argv, 1, "", f'[ERROR] "{args[2]}" isn\'t an item in the vault')
             return ok(json.dumps(item))
         if args[:2] == ["item", "list"]:
-            return ok(json.dumps([{"title": t} for t in self.items]))
+            return ok(json.dumps([{"title": i.get("title", t), "id": i["id"]} for t, i in self.items.items()]))
         if args[:2] == ["item", "delete"]:
-            self.items.pop(args[2], None)
+            key = next((t for t, i in self.items.items() if i["id"] == args[2] or t == args[2]), None)
+            if key is None:
+                return subprocess.CompletedProcess(argv, 1, "", "[ERROR] isn't an item")
+            self.items.pop(key)
             return ok("")
+        if args[:2] == ["item", "create"]:
+            template = json.loads(input)
+            self.counter += 1
+            item = {"id": f"new{self.counter}", "title": template["title"], "vault": {"id": "v1"},
+                    "fields": [{"id": f["id"], "label": f["label"], "value": f["value"], "type": f["type"]}
+                               for f in template["fields"]]}
+            # Same title: the dict keeps the newest under the title, the old one
+            # under its id until it is deleted.
+            if template["title"] in self.items:
+                old = self.items.pop(template["title"])
+                self.items[old["id"]] = old
+            self.items[template["title"]] = item
+            return ok(json.dumps(item))
         if args[0] == "read":
             return ok(self.files[args[1].rsplit("/", 1)[1]])
-        if args[:2] in (["item", "create"], ["item", "edit"]):
-            title = args[args.index("--title") + 1] if "--title" in args else next(
-                t for t, i in self.items.items() if i["id"] == args[2])
-            fields = []
-            for assignment in args:
-                for kind in ("[concealed]=", "[text]="):
-                    if kind in assignment:
-                        label, value = assignment.split(kind, 1)
-                        fields.append({"id": label, "label": label, "value": value})
-            item = self.items.setdefault(title, {"id": f"id-{title}", "vault": {"id": "v1"}, "fields": []})
-            by_label = {f["label"]: f for f in item["fields"]}
-            for f in fields:
-                by_label[f["label"]] = f
-            item["fields"] = list(by_label.values())
-            return ok("{}")
         raise AssertionError(f"unexpected op call {argv}")
 
 
@@ -292,7 +297,15 @@ class PrepareTests(unittest.TestCase):
         writes = [(m, p) for m, p, _ in apple.requests if m in ("POST", "DELETE")]
         self.assertEqual(writes, [("POST", "/v1/certificates"), ("DELETE", "/v1/profiles/P-cloud"),
                                   ("POST", "/v1/profiles")])
-        self.assertTrue(any(c[1:3] == ["item", "edit"] for c in op.calls))
+        # Renewal replaces the vault item: new copy first, then the old one goes.
+        ops = [c[1:3] for c in op.calls if c[1:3] in (["item", "create"], ["item", "delete"])]
+        self.assertEqual(ops, [["item", "create"], ["item", "delete"]])
+        self.assertEqual(op.calls[[c[1:3] for c in op.calls].index(["item", "delete"])][3], "s1")
+        saved = {f["label"]: f["value"] for f in op.items["Signing Certificate"]["fields"]}
+        self.assertEqual(saved["certificate_id"], "C-new")
+        self.assertNotIn("s1", op.items)
+        created = json.loads(next(i for i in op.inputs if i))
+        self.assertEqual({f["type"] for f in created["fields"]}, {"CONCEALED"})
 
     def test_explicit_app_id_profile_stops_with_explanation(self):
         explicit = dict(MAC_PROFILE, identifier="com.christianselig.Apollo")
