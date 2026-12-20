@@ -91,6 +91,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNewChristmas.m \
     $(SRC_DIR)/ApolloSnow.m \
     $(SRC_DIR)/ApolloHolidaySnow.xm \
+    $(SRC_DIR)/ApolloRebornThemes.m \
+    $(SRC_DIR)/ApolloHolidayTheme.m \
+    $(SRC_DIR)/settings/ApolloHolidayThemeViewController.m \
+    $(SRC_DIR)/settings/ApolloSettingsSlider.m \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloRecommendedSettingsMigration.m \
@@ -116,6 +120,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloDuoSubsChromeHooks.xm \
     $(SRC_DIR)/ApolloProfilePagination.xm \
     $(SRC_DIR)/ApolloListEmptyState.xm \
+    $(SRC_DIR)/ApolloSpinnerSafeArea.xm \
     $(SRC_DIR)/ApolloShowHiddenPosts.m \
     $(SRC_DIR)/ApolloShowHiddenPostsHooks.xm \
     $(SRC_DIR)/ApolloGatedSubreddit.m \
@@ -342,6 +347,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloSavedItemsDeduplicator.m \
     $(SRC_DIR)/ApolloSavedCategories.xm \
     $(SRC_DIR)/ApolloSwiftIvarBridge.swift \
+    $(SRC_DIR)/ApolloCommentSnapshots.swift \
     $(SRC_DIR)/ApolloUserFlair.xm \
     $(SRC_DIR)/ApolloOwnCommentFlair.xm \
     $(SRC_DIR)/ApolloFlairColors.xm \
