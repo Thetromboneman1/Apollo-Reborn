@@ -44,6 +44,14 @@ extern BOOL sAutomaticBackupsEnabled;
 extern BOOL sHolidaySnowfallEnabled;
 extern BOOL sHolidaySnowCapEnabled;
 extern BOOL sHolidayTabIconsEnabled;
+extern BOOL sHolidayFeedIconsEnabled;
+extern CGFloat sHolidaySnowfallAmount; // 0...1; 0.5 is the amount Snowfall shipped with
+extern BOOL sHolidayButtonsEnabled;
+extern BOOL sHolidayCrystalLoaderEnabled;
+extern BOOL sHolidayCandyCaneThreadsEnabled;
+extern BOOL sHolidayPeppermintJumpEnabled;
+extern BOOL sHolidayHollyFlairsEnabled;
+extern BOOL sHolidayLightsEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
 extern BOOL sICloudReadStateSyncEnabled;
@@ -81,6 +89,12 @@ extern BOOL sFloatingPostTabsMagnet;
 // Sub-toggle: hold a bubble for a peek-and-pop snapshot preview (release
 // opens, slide away cancels). Default on; consulted while the master is on.
 extern BOOL sFloatingPostTabsPreview;
+// Opt-in (default OFF) "Look Up Anime" row in a post's ••• menu. See
+// ApolloAnimeTrackerMenu.xm.
+extern BOOL sAnimeLookup;
+// Sub-toggle: a tapped tracker link shows the series on the user's own
+// tracker. Default on; only consulted while the master toggle is on.
+extern BOOL sAnimeTrackerLinks;
 extern NSInteger sPreferredGIFFallbackFormat;
 
 extern NSInteger sReadPostMaxCount;
@@ -444,7 +458,9 @@ typedef NS_ENUM(NSInteger, ApolloSubredditFeedIconStyle) {
     ApolloSubredditFeedIconStyleSolidTile = 4,
     // Tinted's glyphs in the system text color: white in Dark Mode, black in Light.
     ApolloSubredditFeedIconStyleMonochrome = 5,
-    // Bundled full-color holiday art.
+    // Bundled full-color holiday art. Not one of the Icon Style choices: it is
+    // what shows while the Holiday theme's Subreddit List Icons is on (see
+    // ApolloFeedShortcutActiveIconStyle).
     ApolloSubredditFeedIconStyleHoliday = 6,
 };
 typedef NS_ENUM(NSInteger, ApolloSubredditFeedLayout) {
@@ -699,6 +715,10 @@ extern NSArray<NSString *> *sTranslationSkipLanguages;
 // Redirects Apollo's own Translate button to iOS's on-device Translate sheet
 // instead of Apollo's Google Translate web view. See UDKeyAppleTranslateSheet.
 extern BOOL sAppleTranslateSheet;
+// Composer Translate button: shown at all, and its engine ("auto", "ai",
+// "apple", "online"). See UDKeyComposerTranslateButton / UDKeyComposerTranslateEngine.
+extern BOOL sComposerTranslateButton;
+extern NSString *sComposerTranslateEngine;
 
 #ifdef __OBJC__
 // Whether the on-device Apple translation backend (ApolloAppleTranslation.swift,

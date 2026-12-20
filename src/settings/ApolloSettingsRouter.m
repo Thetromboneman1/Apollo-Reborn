@@ -13,6 +13,7 @@
 #import "ApolloCommon.h"
 #import "ApolloDuoRail.h"
 #import "ApolloThemeManagerViewController.h"
+#import "ApolloRebornThemes.h"
 #import "PictureInPictureViewController.h"
 #import "TagFiltersViewController.h"
 #import "settings/ApolloAISettingsViewController.h"
@@ -23,6 +24,7 @@
 #import "settings/ApolloDeletedCommentsSettingsViewController.h"
 #import "settings/ApolloLinkPreviewSettingsViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
+#import "settings/ApolloAnimeLookupSettingsViewController.h"
 #import "settings/ApolloLinkCompanionViewController.h"
 #import "settings/CustomAPIViewController.h"
 #import "crash/ApolloCrashReportsViewController.h"
@@ -129,6 +131,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         add(@"rich-link-previews", @"Rich Link Previews", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloLinkPreviewSettingsViewController class]));
         add(@"inline-media", @"Inline Media", @"Apollo Reborn → Media", ApolloSettingsInsetGrouped([InlineMediaSettingsViewController class]));
         add(@"open-in-app", @"Open in App", @"General → Open Links", ApolloSettingsInsetGrouped([ApolloOpenInAppViewController class]));
+        add(@"anime-lookup", @"Anime Lookup", @"Apollo Reborn → Features", ApolloSettingsInsetGrouped([ApolloAnimeLookupSettingsViewController class]));
         add(@"link-companion", @"Link Companion", @"General → Open Links → Open in App", ^UIViewController *{
             return [[ApolloLinkCompanionViewController alloc] init]; // hero page, not a table
         });
@@ -140,6 +143,13 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
         add(@"theme-manager", @"Theme Manager", @"Appearance", ^UIViewController *{
             return [[ApolloThemeManagerViewController alloc] init]; // default init = hub/list mode
         });
+        // The Reborn Themes' own pages ("holiday-theme", ...): themes register
+        // at load, before anything can ask for a route.
+        for (ApolloRebornTheme *theme in ApolloRebornThemesAll()) {
+            UIViewController * (^makePage)(void) = theme.makePage;
+            add(ApolloRebornThemeRouteID(theme), theme.title, @"Appearance → Theme Manager → Reborn Themes",
+                ^UIViewController *{ return makePage(); });
+        }
 
         sRouteAliases = @{ @"pip": @"picture-in-picture", @"ai": @"apollo-ai", @"profiles": @"user-profiles" };
         [sRouteAliases enumerateKeysAndObjectsUsingBlock:^(NSString *alias, NSString *canonical, BOOL *stop) {

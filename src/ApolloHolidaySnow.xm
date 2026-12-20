@@ -1,17 +1,21 @@
-// Holiday Snow (Interface > Special): light snowfall over the whole app and a
+// Holiday Snow (Theme Manager > Reborn Themes > Holiday): light snowfall over
+// the whole app, as much of it as the page's slider asks for, and a
 // cap of snow on the tab bar (on the Duo, on the side rail's tabs), drawn by
 // ApolloSnow. Each has its own toggle, both default OFF.
 //
 // The snowfall is one touch-through view per app window, raised with a large
 // zPosition so presented screens (added later as window subviews) stay under
-// it without re-ordering subviews. It pauses while fullscreen media or a
-// system picker or share sheet is up, in Low Power Mode and, inside
-// ApolloSnow, with Reduce Motion on.
+// it without re-ordering subviews. It pauses while fullscreen media, Gallery
+// View or a screen another process draws (pickers, share sheet, Mail, Safari)
+// is up, in Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <SafariServices/SafariServices.h>
 #import <objc/runtime.h>
 #import "ApolloCommon.h"
+#import "ApolloGalleryImageViewer.h"
+#import "ApolloGalleryViewController.h"
 #import "ApolloHolidaySnow.h"
 #import "ApolloSnow.h"
 #import "ApolloState.h"
@@ -21,7 +25,10 @@
 NSString *const ApolloHolidaySnowChangedNotification = @"ApolloHolidaySnowChangedNotification";
 
 // Sparser than the What's New sheet: it sits over content people are reading.
+// This is the density at the amount Snowfall shipped with, the slider's middle.
 static const CGFloat kApolloHolidaySnowDensity = 0.1;
+// The slider's top, as a multiple of the middle.
+static const CGFloat kApolloHolidaySnowHeaviest = 4.0;
 static const uint32_t kApolloHolidaySnowCapSeed = 1225;
 
 static char kApolloHolidaySnowfallKey;
@@ -47,14 +54,27 @@ static Class sApolloHolidaySnowPlatterClass;
 // iOS 27's floating tab rail (the iPhone Duo's sidebar tabs) draws its capsule
 // here, outside the UITabBar.
 static Class sApolloHolidaySnowRailPlatterClass;
-// MediaViewerControllers, system pickers and share sheets on screen; weak so
-// a leaked count can't pin snow off.
+// MediaViewerControllers and screens another process draws, while they're up;
+// weak so a leaked count can't pin snow off.
 static NSHashTable *sApolloHolidaySnowPausingScreens;
 
 static BOOL ApolloHolidaySnowShouldFall(void) {
     if (!sHolidaySnowfallEnabled) return NO;
     if (NSProcessInfo.processInfo.isLowPowerModeEnabled) return NO;
-    return sApolloHolidaySnowPausingScreens.count == 0;
+    // Not count: a weak table still counts a screen that went away unannounced.
+    return sApolloHolidaySnowPausingScreens.anyObject == nil;
+}
+
+// The amount (0...1) as a birth-rate multiplier. The lower half is a straight
+// line from nothing to the shipped density, so the slider's bottom fades out
+// rather than stopping short; the upper half bends upward so the top is a real
+// snowfall and the steps just above the middle stay small.
+static CGFloat ApolloHolidaySnowDensity(void) {
+    CGFloat amount = MIN(1.0, MAX(0.0, sHolidaySnowfallAmount));
+    CGFloat scale = amount <= 0.5
+        ? amount / 0.5
+        : 1.0 + (kApolloHolidaySnowHeaviest - 1.0) * pow((amount - 0.5) / 0.5, 1.5);
+    return kApolloHolidaySnowDensity * scale;
 }
 
 // App content windows only: no keyboard, text-effects or alert windows.
@@ -80,7 +100,7 @@ static void ApolloHolidaySnowSyncWindow(UIWindow *window) {
         snow.frame = window.bounds;
         snow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         snow.layer.zPosition = 10000;
-        ApolloSnowSetSnowfallDensity(snow, kApolloHolidaySnowDensity);
+        ApolloSnowSetSnowfallDensity(snow, ApolloHolidaySnowDensity());
         [window addSubview:snow];
         objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, snow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloLog(@"[HolidaySnow] Snowfall added to %@", NSStringFromClass(window.class));
@@ -990,6 +1010,24 @@ void ApolloHolidaySnowSetSnowfallEnabled(BOOL enabled) {
     [NSNotificationCenter.defaultCenter postNotificationName:ApolloHolidaySnowChangedNotification object:nil];
 }
 
+void ApolloHolidaySnowSetSnowfallAmount(CGFloat amount, BOOL settled) {
+    amount = MIN(1.0, MAX(0.0, amount));
+    sHolidaySnowfallAmount = amount;
+    // 0 is the slider's "off": the caller switches Snowfall off for it, and
+    // the last real amount stays saved for when it is switched back on.
+    if (settled && amount > 0.0) {
+        [NSUserDefaults.standardUserDefaults setDouble:amount forKey:UDKeyHolidaySnowfallAmount];
+    }
+    CGFloat density = ApolloHolidaySnowDensity();
+    for (UIWindow *window in ApolloAllWindows()) {
+        UIView *snow = objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey);
+        if (!snow) continue;
+        ApolloSnowSetSnowfallDensity(snow, density);
+        if (settled) ApolloSnowRefillSnowfall(snow);
+    }
+    if (settled) ApolloLog(@"[HolidaySnow] Snowfall amount %.2f (density x%.3f)", amount, density);
+}
+
 void ApolloHolidaySnowSetCapEnabled(BOOL enabled) {
     sHolidaySnowCapEnabled = enabled;
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:UDKeyHolidaySnowCapEnabled];
@@ -1154,6 +1192,28 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %end
 %end
 
+// Resuming waits a main-queue turn and brings the snowfall back as a new view:
+// a stopped emitter restarted inside a screen's own dismissal (Done in Post &
+// Comments' Full Screen), and now and then a turn later too (back from Gallery
+// View), never drew another flake, whatever was set on it later.
+static BOOL sApolloHolidaySnowResumeQueued;
+
+static void ApolloHolidaySnowQueueResume(void) {
+    if (sApolloHolidaySnowResumeQueued) return;
+    sApolloHolidaySnowResumeQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sApolloHolidaySnowResumeQueued = NO;
+        if (!sHolidaySnowfallEnabled) return;
+        if (ApolloHolidaySnowShouldFall()) {
+            for (UIWindow *window in ApolloAllWindows()) {
+                [objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey) removeFromSuperview];
+                objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+        ApolloHolidaySnowSyncAllWindows();
+    });
+}
+
 %group ApolloHolidaySnowMedia
 %hook _TtC6Apollo21MediaViewerController
 - (void)viewWillAppear:(BOOL)animated {
@@ -1164,7 +1224,7 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     [sApolloHolidaySnowPausingScreens removeObject:(id)self];
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    if (sHolidaySnowfallEnabled) ApolloHolidaySnowQueueResume();
 }
 %end
 %end
@@ -1172,12 +1232,37 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 // The photo picker, the Files picker (Backup Settings' export, #1911) and the
 // share sheet (Messages and other share extensions, #1910) draw in another
 // process, and on device (seen on iOS 27.3) they ignore taps while any of the
-// app's layers sits over them, even one that takes no touches. Each inherits
-// both methods from UIViewController.
+// app's layers sits over them, even one that takes no touches. The other
+// screens here draw the same way. All of them reach UIViewController's
+// versions of both methods.
+//
+// Listed by class on purpose. The view controller UIKit hosts the other process
+// in (_UISceneHostingViewController) looks like one test for them all, but the
+// keyboard's suggestion bar uses it too and doesn't report disappearing when the
+// keyboard closes, so typing once would leave the snow off.
 static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
-    return [controller isKindOfClass:PHPickerViewController.class] ||
-           [controller isKindOfClass:UIDocumentPickerViewController.class] ||
-           [controller isKindOfClass:UIActivityViewController.class];
+    // Gallery View's grid is all media, like the fullscreen viewer, and so is
+    // its pager full screen. The pager embedded in the Duo's Post & Comments
+    // column keeps the snow, which stops once that column opens it full screen.
+    if ([controller isKindOfClass:ApolloGalleryViewController.class]) return YES;
+    if ([controller isKindOfClass:ApolloGalleryImageViewer.class]) {
+        return !((ApolloGalleryImageViewer *)controller).embedded;
+    }
+    if ([controller isKindOfClass:PHPickerViewController.class] ||
+        [controller isKindOfClass:UIDocumentPickerViewController.class] ||
+        [controller isKindOfClass:UIActivityViewController.class] ||
+        [controller isKindOfClass:UIImagePickerController.class] ||
+        [controller isKindOfClass:UIColorPickerViewController.class] ||
+        [controller isKindOfClass:UIReferenceLibraryViewController.class] ||
+        // Also the system sign-in page, a subclass.
+        [controller isKindOfClass:SFSafariViewController.class] ||
+        // Mail, which Apollo's own settings screens also open directly, and Messages.
+        ApolloIsSystemShareComposeController(controller)) return YES;
+    // Look Up and Translate in the text selection menu. Looked up each time:
+    // iOS loads their frameworks on first use.
+    Class lookUp = objc_getClass("DDParsecCollectionViewController");
+    Class translate = objc_getClass("LTUITranslationViewController");
+    return (lookUp && [controller isKindOfClass:lookUp]) || (translate && [controller isKindOfClass:translate]);
 }
 
 %group ApolloHolidaySnowPicker
@@ -1186,15 +1271,17 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens addObject:self];
+    if (!sHolidaySnowfallEnabled) return;
     ApolloLog(@"[HolidaySnow] Paused for %@", NSStringFromClass([self class]));
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    ApolloHolidaySnowSyncAllWindows();
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens removeObject:self];
+    if (!sHolidaySnowfallEnabled) return;
     ApolloLog(@"[HolidaySnow] Resumed after %@", NSStringFromClass([self class]));
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    ApolloHolidaySnowQueueResume();
 }
 %end
 %end

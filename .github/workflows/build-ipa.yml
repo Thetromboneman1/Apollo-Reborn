@@ -63,6 +63,44 @@ on:
         type: boolean
         default: false
 
+  # Fork: the cloud "Phone build" workflow reuses this build, then signs it.
+  workflow_call:
+    inputs:
+      apollo_ipa_url:
+        type: string
+        default: 'https://downloads.apolloreborn.app/apollobase.ipa'
+      apollo_ipa_sha256:
+        type: string
+        default: ''
+      inject_tweak:
+        type: boolean
+        default: true
+      no_extensions:
+        type: boolean
+        default: false
+      liquid_glass:
+        type: boolean
+        default: true
+      liquid_glass_icons:
+        type: boolean
+        default: false
+      url_schemes:
+        type: string
+        default: 'dystopia,redreader'
+      remove_code_signature:
+        type: boolean
+        default: false
+      output_name:
+        type: string
+        default: 'Apollo-Reborn'
+      create_release:
+        type: boolean
+        default: false
+    outputs:
+      ipa_name:
+        description: Name of the uploaded IPA artifact (also its filename)
+        value: ${{ jobs.build.outputs.ipa_name }}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -74,6 +112,8 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
+    outputs:
+      ipa_name: ${{ steps.patch.outputs.output_ipa }}
     # Dispatch inputs reach shell only through these variables, never as
     # ${{ }} text spliced into a script.
     env:
@@ -132,6 +172,8 @@ jobs:
         run: make package FINALPACKAGE=1
         env:
           THEOS: ${{ github.workspace }}/theos
+          # Anime Lookup's MyAnimeList client (see the Makefile). Unset: sign-in asks for a pasted id.
+          APOLLO_MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
 
       - name: Locate built .deb
         if: inputs.inject_tweak
@@ -166,7 +208,7 @@ jobs:
       - name: Install xcodegen
         # Only the with-extensions path injects widgets (below), so xcodegen is
         # only needed when injecting a tweak without the no-extensions flag.
-        if: inputs.inject_tweak && github.event.inputs.no_extensions != 'true'
+        if: inputs.inject_tweak && !inputs.no_extensions
         run: |
           brew install xcodegen
           xcodegen --version
@@ -212,7 +254,7 @@ jobs:
           echo "Injected Apollo.ipa size: $(wc -c < Apollo.ipa) bytes"
 
       - name: Collect widget debug symbols
-        if: inputs.inject_tweak && github.event.inputs.no_extensions != 'true'
+        if: inputs.inject_tweak && !inputs.no_extensions
         run: |
           WIDGET_DSYM="widgets/build/Build/Products/Release-iphoneos/ApolloRebornWidgets.appex.dSYM"
           if [ ! -d "$WIDGET_DSYM" ]; then

@@ -367,6 +367,11 @@ Thank you to these wonderful people:
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/nnastasi"><img src="https://avatars.githubusercontent.com/u/146885500?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="nnastasi"/></a><br /><sub><b>nnastasi</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=nnastasi" title="Code">Code</a></td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/Tokahiro"><img src="https://avatars.githubusercontent.com/u/17356938?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="Tokahiro"/></a><br /><sub><b>Tokahiro</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=Tokahiro" title="Code">Code</a></td>
       <td align="center" valign="top" width="14.29%"><a href="https://github.com/cachrisman"><img src="https://avatars.githubusercontent.com/u/6521666?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="cachrisman"/></a><br /><sub><b>cachrisman</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=cachrisman" title="Code">Code</a></td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/EricKirschenmann"><img src="https://avatars.githubusercontent.com/u/7422193?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="EricKirschenmann"/></a><br /><sub><b>EricKirschenmann</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=EricKirschenmann" title="Code">Code</a></td>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/ayelvs"><img src="https://avatars.githubusercontent.com/u/71984270?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="ayelvs"/></a><br /><sub><b>ayelvs</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=ayelvs" title="Code">Code</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.29%"><a href="https://github.com/Dragooon"><img src="https://avatars.githubusercontent.com/u/551634?v=4&amp;s=100" width="100px;" height="100px;" style="object-fit: cover;" alt="Dragooon"/></a><br /><sub><b>Dragooon</b></sub><br /><a href="https://github.com/Apollo-Reborn/Apollo-Reborn/commits?author=Dragooon" title="Code">Code</a></td>
     </tr>
   </tbody>
 </table>
@@ -406,7 +411,7 @@ See [repository maintenance](docs/repository-maintenance.md) before syncing.
 ![Apollo-Reborn system architecture](docs/architecture/apollo-reborn-system-architecture.png)
 
 - **Default branch:** `main`
-- **Implementation fingerprint:** `0ed3624864533141`
+- **Implementation fingerprint:** `92db25722aac9e78`
 - **Detected structure:** Source modules, Automation modules, GitHub Actions, Tests and validation, Maintained documentation.
 - **Documentation contract:** editable diagram sources, committed PNG renderings,
   resolved local image links, and generated state are checked on every commit.
