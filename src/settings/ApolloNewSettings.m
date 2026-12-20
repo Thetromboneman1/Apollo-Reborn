@@ -21,6 +21,7 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
         // Next release
         [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
         [ApolloNewSetting settingAtPath:@[ @"General", @"Translation", @"Translate Button" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Anime Lookup" ]],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],

@@ -88,6 +88,7 @@
 #import "crash/ApolloCrashReportsViewController.h"
 #import "settings/ApolloRedditTrackingViewController.h"
 #import "settings/ApolloOpenInAppViewController.h"
+#import "settings/ApolloAnimeLookupSettingsViewController.h"
 #import "settings/SavedCategoriesViewController.h"
 #import "settings/ApolloSubredditLayoutViewController.h"
 #import "settings/ApolloSubredditSectionsViewController.h"
@@ -1434,6 +1435,14 @@ typedef NS_ENUM(NSInteger, Tag) {
         push:^UIViewController * { return ApolloSettingsRouteInstantiate(@"offline-mode"); }];
     offline.iconSystemName = @"airplane";
     offline.iconTileColor = [UIColor systemCyanColor];
+    ApolloSettingsRow *animeLookup =
+        [self hubDisclosureRowWithID:@"feat.animeLookup" title:@"Anime Lookup" subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloAnimeLookupSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    // tv.fill is in every SF Symbols release the tweak runs on; a sky blue no other tile uses.
+    animeLookup.iconSystemName = @"tv.fill";
+    animeLookup.iconTileColor = [UIColor colorWithRed:0.24 green:0.71 blue:0.95 alpha:1.0];
 
     posts.iconSystemName        = @"newspaper.fill";              posts.iconTileColor        = [UIColor systemOrangeColor];
     comments.iconSystemName     = @"text.bubble.fill";            comments.iconTileColor     = [UIColor systemGreenColor];
@@ -1451,7 +1460,7 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Features"
                                             footer:@"Fine-tune posts, comments, media, subreddits, profile layout and the interface."
                                               rows:@[ posts, comments, media, subreddits, profileLayout, interface_, duo,
-                                                      linkPreviews, polls, apolloAI, palHome, offline ]];
+                                                      linkPreviews, polls, apolloAI, animeLookup, palHome, offline ]];
 }
 
 - (ApolloSettingsSection *)buildAdvancedSection {
