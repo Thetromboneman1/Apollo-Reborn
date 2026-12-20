@@ -658,11 +658,9 @@ extern UIMenu *ApolloPiP_MenuAddingLongPressItem(UIMenu *menu, id press);
 + (instancetype)configurationWithIdentifier:(id<NSCopying>)identifier previewProvider:(UIContextMenuContentPreviewProvider)previewProvider actionProvider:(UIContextMenuActionProvider)actionProvider {
     ApolloFeedAlbumMenuContext *context = sApolloFeedAlbumNativePreviewContext;
     if (!context) return %orig;
-    // This menu replaces Apollo's, so it carries the in-app PiP item over.
-    id pipPress = ApolloPiP_LongPressInFlight();
     UIContextMenuActionProvider mediaActions = ^UIMenu *(NSArray<UIMenuElement *> *suggested) {
         context.nativeDownload = ApolloFeedAlbumNativeDownload(actionProvider ? actionProvider(suggested) : nil);
-        return ApolloPiP_MenuAddingLongPressItem(ApolloFeedAlbumMenu(context), pipPress);
+        return ApolloFeedAlbumMenu(context);
     };
     // This menu replaces Apollo's, so it carries the in-app PiP item over. The
     // PiP hook on this method can run before or after this one: before, it
