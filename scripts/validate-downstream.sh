@@ -18,7 +18,8 @@ python3 -m py_compile \
   "$ROOT/scripts/update_source_json.py" \
   "$ROOT/scripts/validate_release_inputs.py" \
   "$ROOT/scripts/cloud/asc_signing.py" \
-  "$ROOT/scripts/cloud/apollo_ota.py"
+  "$ROOT/scripts/cloud/apollo_ota.py" \
+  "$ROOT/scripts/cloud/check_setup.py"
 
 bash -n \
   "$ROOT/build-ipa.sh" \

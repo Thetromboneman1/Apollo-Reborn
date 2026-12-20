@@ -58,6 +58,11 @@ class FakeOp:
             if not item:
                 return subprocess.CompletedProcess(argv, 1, "", f'[ERROR] "{args[2]}" isn\'t an item in the vault')
             return ok(json.dumps(item))
+        if args[:2] == ["item", "list"]:
+            return ok(json.dumps([{"title": t} for t in self.items]))
+        if args[:2] == ["item", "delete"]:
+            self.items.pop(args[2], None)
+            return ok("")
         if args[0] == "read":
             return ok(self.files[args[1].rsplit("/", 1)[1]])
         if args[:2] in (["item", "create"], ["item", "edit"]):
@@ -65,9 +70,10 @@ class FakeOp:
                 t for t, i in self.items.items() if i["id"] == args[2])
             fields = []
             for assignment in args:
-                if "[concealed]=" in assignment:
-                    label, value = assignment.split("[concealed]=", 1)
-                    fields.append({"id": label, "label": label, "value": value})
+                for kind in ("[concealed]=", "[text]="):
+                    if kind in assignment:
+                        label, value = assignment.split(kind, 1)
+                        fields.append({"id": label, "label": label, "value": value})
             item = self.items.setdefault(title, {"id": f"id-{title}", "vault": {"id": "v1"}, "fields": []})
             by_label = {f["label"]: f for f in item["fields"]}
             for f in fields:

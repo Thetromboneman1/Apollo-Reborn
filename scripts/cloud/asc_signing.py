@@ -115,6 +115,10 @@ class Vault:
             raise SetupError(f"1Password lookup of '{title}' failed: {(result.stderr or '').strip()[:200]}")
         return json.loads(result.stdout)
 
+    def list_titles(self) -> list[str]:
+        result = self._op("item", "list", "--vault", self.name, "--format", "json")
+        return [str(entry.get("title", "")) for entry in json.loads(result.stdout or "[]")]
+
     def read_file(self, item: dict, file_entry: dict) -> str:
         ref = f"op://{item['vault']['id']}/{item['id']}/{file_entry['id']}"
         return self._op("read", ref).stdout

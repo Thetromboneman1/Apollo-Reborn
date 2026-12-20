@@ -129,6 +129,22 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((meta["chunks"], meta["bundleId"]), (3, "com.christianselig.Apollo"))
         self.assertEqual(sum(len(cf.uploads[f"chunk/42-abc1234/{i}"]) for i in range(3)), meta["size"])
 
+    def test_token_item_with_another_cloudflare_title_is_used(self):
+        op = FakeOp({"MCP Cloudflare": {"id": "t", "title": "MCP Cloudflare", "vault": {"id": "v1"}, "fields": [
+            {"id": "notes", "label": "notesPlain", "value": ""},
+            {"id": "pw", "label": "api key", "type": "CONCEALED", "value": "cf-token"}]}})
+        self.assertEqual(ota.load_token(ota.Vault("Apollo Cloud", op)), "cf-token")
+        op.items["Cloudflare old"] = {"id": "o", "vault": {"id": "v1"}, "fields": []}
+        with self.assertRaisesRegex(ota.SetupError, "Several items"):
+            ota.load_token(ota.Vault("Apollo Cloud", op))
+
+    def test_setup_check_proves_vault_write_access_and_cleans_up(self):
+        import check_setup
+        op = FakeOp({"x": {"id": "x", "vault": {"id": "v1"}, "fields": []}})
+        check_setup.check_vault(ota.Vault("Apollo Cloud", op))
+        self.assertNotIn("Apollo Cloud write check", op.items)
+        self.assertEqual([c[1:3] for c in op.calls], [["item", "list"], ["item", "create"], ["item", "delete"]])
+
     def test_reusable_policies_are_referenced_not_copied(self):
         cf = FakeCloudflare(reusable=True)
         self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 0)
