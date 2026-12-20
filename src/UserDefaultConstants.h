@@ -446,12 +446,42 @@ static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;
 // changing it requires relaunch and never mutates the active appearance.
 static NSString *const UDKeyLiquidGlassEnabled = @"LiquidGlassEnabled";
-// Interface > Special: light snowfall over the whole app, and a snow cap on the
-// tab bar. Separate toggles, both default OFF. See ApolloHolidaySnow.xm.
+// Theme Manager > Reborn Themes > Holiday: light snowfall over the whole app,
+// and a snow cap on the tab bar. Separate toggles, both default OFF. See
+// ApolloHolidaySnow.xm; the page and its one switch over all of them are
+// ApolloHolidayTheme.
 static NSString *const UDKeyHolidaySnowfallEnabled = @"HolidaySnowfallEnabled";
 static NSString *const UDKeyHolidaySnowCapEnabled = @"HolidaySnowCapEnabled";
-// Interface > Special: festive tab bar icons. Default OFF. See ApolloHolidayTabIcons.xm.
+// How much snow falls, above 0 up to 1. Default 0.5, the amount Snowfall
+// shipped with. The slider's 0 switches Snowfall off instead of being stored.
+static NSString *const UDKeyHolidaySnowfallAmount = @"HolidaySnowfallAmount";
+// Holiday: festive tab bar icons. Default OFF. See ApolloHolidayTabIcons.xm.
 static NSString *const UDKeyHolidayTabIconsEnabled = @"HolidayTabIconsEnabled";
+// Holiday: festive art on the feed shortcuts (Home, Popular, All, Moderator)
+// at the top of the Subreddits list, over whatever Icon Style is picked.
+// Default OFF. Before this it was the Icon Style "Holiday".
+static NSString *const UDKeyHolidayFeedIconsEnabled = @"HolidayFeedIconsEnabled";
+// Holiday post action icons and tap animations. Default OFF.
+// See ApolloHolidayButtons.xm.
+static NSString *const UDKeyHolidayButtonsEnabled = @"HolidayButtonsEnabled";
+// Holiday: an ice-blue snowflake turns in place of the loading spinner.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCrystalLoaderEnabled = @"HolidayCrystalLoaderEnabled";
+// Holiday: comment thread lines become candy canes, red, green and gold by
+// reply level. Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayCandyCaneThreadsEnabled = @"HolidayCandyCaneThreadsEnabled";
+// Holiday: the next-comment button becomes a peppermint. Default OFF. See
+// ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayPeppermintJumpEnabled = @"HolidayPeppermintJumpEnabled";
+// Holiday: a sprig of holly on the corner of each flair with room for one.
+// Default OFF. See ApolloHolidayEffects.xm.
+static NSString *const UDKeyHolidayHollyFlairsEnabled = @"HolidayHollyFlairsEnabled";
+// Holiday: a string of lights on the subreddit list's section lines and
+// ornaments for the favorite stars. Default OFF. See ApolloHolidayLights.xm.
+static NSString *const UDKeyHolidayLightsEnabled = @"HolidayLightsEnabled";
+// Holiday: the options that were on when the whole theme was last switched
+// off (an array of their keys above), so switching it back on restores them.
+static NSString *const UDKeyHolidayThemeRememberedOptions = @"HolidayThemeRememberedOptions";
 // Liquid Glass only. When ON, tab-bar swipe navigates back/forward instead of
 // dragging to switch tabs (an either/or; needs a relaunch to apply). Opt-in;
 // default OFF via registerDefaults. See ApolloLiquidGlass.xm.
@@ -640,6 +670,16 @@ static NSString *const UDKeyTranslationSkipLanguages = @"TranslationSkipLanguage
 // has no effect while Bulk Translation is on, since that already removes the
 // native Translate action from the sheet. Default OFF via registerDefaults.
 static NSString *const UDKeyAppleTranslateSheet = @"AppleTranslateSheet";
+// Composer Translate button (ApolloComposerTranslate.xm): translates the text
+// being written into another language. Default ON via registerDefaults.
+static NSString *const UDKeyComposerTranslateButton = @"ComposerTranslateButton";
+// Which engine it uses: "auto" (default: Apple Intelligence, then Apple
+// Translate when the language is on the phone, then the Translation provider),
+// "ai", "apple" or "online" (the Translation provider, with its fallback).
+static NSString *const UDKeyComposerTranslateEngine = @"ComposerTranslateEngine";
+// Array<String>: the languages last picked from the button, newest first. Not a
+// setting; the button's menu offers them again.
+static NSString *const UDKeyComposerTranslateRecentLanguages = @"ComposerTranslateRecentLanguages";
 
 // On-device AI summaries (Apple FoundationModels, iOS 26+). Off by default.
 static NSString *const UDKeyEnableAISummaries = @"EnableAISummaries";
@@ -1095,3 +1135,40 @@ static NSString *const UDKeyAllPlusNSFWBoost = @"AllPlusNSFWBoost";
 // audience for the release this ships in. See the gating doc in
 // ApolloWhatsNew.xm.
 static NSString *const UDKeyLastSeenWhatsNewVersion = @"LastSeenWhatsNewVersion";
+
+// Anime Lookup (Apollo Reborn → Anime Lookup; ApolloAnimeTrackerMenu.xm and
+// ApolloAnimeTracker.m). Opt-in, default OFF: adds "Look Up Anime" to a post's
+// ••• menu, which finds the series the post is about on the user's tracker.
+static NSString *const UDKeyAnimeLookupEnabled = @"AnimeLookupEnabled";
+// Sub-toggle, default ON, only consulted while the master is on: a tapped
+// AniList / MyAnimeList / Kitsu / AniDB link shows that series on the user's
+// own tracker instead of loading the page.
+static NSString *const UDKeyAnimeTrackerLinks = @"AnimeTrackerLinks";
+// ApolloAnimeTrackerService raw value: 0 = AniList (default), 1 = MyAnimeList,
+// 2 = Kitsu.
+static NSString *const UDKeyAnimeTrackerService = @"AnimeTrackerService";
+// ApolloAnimeTitleLanguage raw value: 0 = English (default), 1 = Romaji, 2 = Native.
+static NSString *const UDKeyAnimeTrackerTitleLanguage = @"AnimeTrackerTitleLanguage";
+// ApolloAnimeOpenDestination raw value, where "Open in <tracker>" takes a
+// series: 0 = an app for that tracker when one is installed (default),
+// 1 = Apollo's in-app browser, 2 = the phone's own browser.
+static NSString *const UDKeyAnimeTrackerOpenIn = @"AnimeTrackerOpenIn";
+// The user's own API client ids and what signing in with them returned
+// (ApolloAnimeTrackerAuth.m). None has a registered default: absent = not set.
+// The expiry keys hold seconds since 1970 as a double.
+static NSString *const UDKeyAniListClientID = @"AniListClientID";
+static NSString *const UDKeyAniListAccessToken = @"AniListAccessToken";
+static NSString *const UDKeyAniListTokenExpiry = @"AniListTokenExpiry";
+static NSString *const UDKeyAniListUserName = @"AniListUserName";
+static NSString *const UDKeyMyAnimeListClientID = @"MyAnimeListClientID";
+static NSString *const UDKeyMyAnimeListAccessToken = @"MyAnimeListAccessToken";
+static NSString *const UDKeyMyAnimeListRefreshToken = @"MyAnimeListRefreshToken";
+static NSString *const UDKeyMyAnimeListTokenExpiry = @"MyAnimeListTokenExpiry";
+static NSString *const UDKeyMyAnimeListUserName = @"MyAnimeListUserName";
+// Kitsu has no API clients to register: only the sign-in it returned, and the
+// account's id (its library calls are addressed by user id).
+static NSString *const UDKeyKitsuAccessToken = @"KitsuAccessToken";
+static NSString *const UDKeyKitsuRefreshToken = @"KitsuRefreshToken";
+static NSString *const UDKeyKitsuTokenExpiry = @"KitsuTokenExpiry";
+static NSString *const UDKeyKitsuUserName = @"KitsuUserName";
+static NSString *const UDKeyKitsuUserID = @"KitsuUserID";

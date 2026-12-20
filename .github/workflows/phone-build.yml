@@ -1,0 +1,198 @@
+name: Phone build
+
+# Cloud-only phone build. Nothing here needs the Mac:
+#   1. Build IPA (reused workflow): tweak + widgets + Liquid Glass + Safari fix.
+#   2. Sign with the cloud-only Apple Development certificate, which
+#      scripts/cloud/asc_signing.py creates and renews through the App Store
+#      Connect API, keeping it in the "Apollo Cloud" 1Password vault.
+#   3. Publish to the apollo-ota install page (Cloudflare Worker behind Access).
+#
+# Start it by:
+#   - pushing a change to .github/cloud-requests/phone-build.json on any branch
+#     but main (how a Claude cloud session starts it; the build is of that
+#     branch, and the file's "note" shows on the install page), or
+#   - Actions > Phone build > Run workflow (GitHub website or app).
+#
+# One-time setup and the secret it needs (OP_CLOUD_SIGNING_TOKEN):
+# docs/cloud-phone-build.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: 'Note shown on the install page'
+        required: false
+        type: string
+        default: ''
+      new_certificate:
+        description: 'Make a new signing certificate even if the current one is valid'
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches-ignore: [main]
+    paths: ['.github/cloud-requests/phone-build.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phone-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    name: Check setup
+    if: github.repository == 'Thetromboneman1/Apollo-Reborn'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+      APOLLO_CLOUD_VAULT: Apollo Cloud
+    steps:
+      - name: Require the 1Password service account token
+        run: |
+          if [[ -z "$OP_SERVICE_ACCOUNT_TOKEN" ]]; then
+            echo "::error title=Missing OP_CLOUD_SIGNING_TOKEN::Add the 'Apollo Cloud GitHub' 1Password service account token as the repository secret OP_CLOUD_SIGNING_TOKEN (docs/cloud-phone-build.md, step 14)."
+            exit 1
+          fi
+
+      - name: Check out setup check
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install 1Password CLI and Python crypto
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/op.zip" \
+            "https://cache.agilebits.com/dist/1P/op2/pkg/v${OP_VERSION}/op_linux_amd64_v${OP_VERSION}.zip"
+          unzip -q -o "$RUNNER_TEMP/op.zip" op -d "$RUNNER_TEMP/opbin"
+          echo "$RUNNER_TEMP/opbin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/opbin/op" --version
+          python3 -m pip install --quiet --user 'cryptography>=42,<47'
+        env:
+          OP_VERSION: 2.30.3
+
+      - name: Check 1Password, Apple and Cloudflare keys
+        run: python3 scripts/cloud/check_setup.py
+
+  build:
+    name: Build
+    needs: preflight
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-ipa.yml
+    with:
+      inject_tweak: true
+      liquid_glass: true
+      output_name: Apollo-Reborn-Phone
+
+  sign-and-publish:
+    name: Sign and publish install page
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+      APOLLO_CLOUD_VAULT: Apollo Cloud
+      IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+      IN_NOTE: ${{ inputs.note }}
+      IN_NEW_CERTIFICATE: ${{ inputs.new_certificate }}
+    steps:
+      - name: Check out signing scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Download the unsigned IPA
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.ipa_name }}
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Install 1Password CLI and Python crypto
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          brew install --cask 1password-cli
+          op --version
+          python3 -m venv "$RUNNER_TEMP/cloud-venv"
+          "$RUNNER_TEMP/cloud-venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
+          echo "$RUNNER_TEMP/cloud-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Get the cloud certificate and profile
+        run: |
+          set -euo pipefail
+          args=(prepare --ipa "$RUNNER_TEMP/unsigned/$IPA_NAME" --out-dir "$RUNNER_TEMP/signing")
+          if [[ "$IN_NEW_CERTIFICATE" == "true" ]]; then
+            args+=(--new-certificate)
+          fi
+          python scripts/cloud/asc_signing.py "${args[@]}"
+
+      - name: Sign the IPA
+        run: |
+          set -euo pipefail
+          S="$RUNNER_TEMP/signing"
+          P12_PASSWORD="$(cat "$S/signing.p12.password")"
+          echo "::add-mask::$P12_PASSWORD"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          KEYCHAIN="$RUNNER_TEMP/apollo-cloud.keychain-db"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr.cer"
+          security import "$RUNNER_TEMP/wwdr.cer" -k "$KEYCHAIN" -T /usr/bin/codesign || true
+          security import "$S/signing.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          # Put the build keychain first in the search list, keeping the others.
+          existing=$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$KEYCHAIN" $existing
+          IDENTITY="$(tr -d '[:space:]' < "$S/identity.txt")"
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "$IDENTITY" || {
+            echo "::error title=Signing identity missing::The certificate did not import as a usable codesigning identity."
+            exit 1
+          }
+          bash scripts/resign-ipa-codesign.sh "$RUNNER_TEMP/unsigned/$IPA_NAME" "$IDENTITY" \
+            --profile "$S/profile.mobileprovision" -o "$RUNNER_TEMP/Apollo-Reborn-Phone-signed.ipa"
+
+      - name: Publish to the install page
+        run: |
+          set -euo pipefail
+          NOTE="$IN_NOTE"
+          if [[ -z "$NOTE" && -f .github/cloud-requests/phone-build.json ]]; then
+            NOTE="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1])).get("note",""))[:160])' .github/cloud-requests/phone-build.json)"
+          fi
+          python scripts/cloud/apollo_ota.py publish \
+            --ipa "$RUNNER_TEMP/Apollo-Reborn-Phone-signed.ipa" \
+            --build-id "${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" \
+            --note "$NOTE" \
+            --url-file "$RUNNER_TEMP/install-url.txt"
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          URL="$(cat "$RUNNER_TEMP/install-url.txt")"
+          python3 - "$RUNNER_TEMP/signing/signing.json" "$URL" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          app = s["app"]
+          print("## Apollo phone build ready\n")
+          print(f"**Install page:** {sys.argv[2]}\n")
+          print(f"- App: {app['title']} {app['version']} ({app['bundle_id']})")
+          print(f"- Build: run {__import__('os').environ['GITHUB_RUN_NUMBER']}, commit {__import__('os').environ['GITHUB_SHA'][:7]}")
+          print(f"- Certificate expires: {(s.get('certificate_expires') or '?')[:10]} (renewed automatically)")
+          print(f"- Profile: app ID {s['profile_app_id']}, {s['profile_devices']} device(s), expires {(s.get('profile_expires') or '?')[:10]}")
+          PY
+          echo "Install page: $URL"
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/apollo-cloud.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/wwdr.cer"

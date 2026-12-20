@@ -5,6 +5,7 @@ on:
     workflows:
       - Boneman Upstream Sync
       - Build and release IPA variants
+      - Phone build
       - Publish distribution sources
     types:
       - in_progress

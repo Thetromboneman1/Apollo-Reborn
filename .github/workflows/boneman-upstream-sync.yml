@@ -1,8 +1,12 @@
 name: Boneman Upstream Sync
 
 on:
-  schedule:
-    - cron: "23 9 * * *"
+  # No schedule: runs only when asked. A Claude cloud session starts it by
+  # pushing a change to .github/cloud-requests/upstream-sync.json on its own
+  # branch (docs/cloud-phone-build.md); you can also use Actions > Run workflow.
+  push:
+    branches-ignore: [main]
+    paths: ['.github/cloud-requests/upstream-sync.json']
   workflow_dispatch:
     inputs:
       auto_merge:

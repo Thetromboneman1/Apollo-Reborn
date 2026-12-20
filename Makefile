@@ -76,6 +76,9 @@ KSCRASH_FILES := \
 # ApolloOfflineSessionHook.xm must stay first: its %ctor adds Offline Mode's URL
 # protocol to every NSURLSession as it's created, so it has to be installed
 # before any other module's %ctor builds a session.
+# ApolloHolidayButtons.xm and ApolloHolidayEffects.xm must stay before
+# ApolloThemeRuntime.xm and ApolloFlairColors.xm: those modules' ASImageNode and
+# flair hooks are outermost and step aside for the holiday art.
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloOfflineSessionHook.xm \
     $(SRC_DIR)/ApolloClasses.m \
@@ -91,6 +94,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNewChristmas.m \
     $(SRC_DIR)/ApolloSnow.m \
     $(SRC_DIR)/ApolloHolidaySnow.xm \
+    $(SRC_DIR)/ApolloRebornThemes.m \
+    $(SRC_DIR)/ApolloHolidayTheme.m \
+    $(SRC_DIR)/settings/ApolloHolidayThemeViewController.m \
+    $(SRC_DIR)/settings/ApolloSettingsSlider.m \
     $(WHATS_NEW_GEN_M) \
     $(SRC_DIR)/Tweak.xm \
     $(SRC_DIR)/ApolloRecommendedSettingsMigration.m \
@@ -116,6 +123,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloDuoSubsChromeHooks.xm \
     $(SRC_DIR)/ApolloProfilePagination.xm \
     $(SRC_DIR)/ApolloListEmptyState.xm \
+    $(SRC_DIR)/ApolloSpinnerSafeArea.xm \
     $(SRC_DIR)/ApolloShowHiddenPosts.m \
     $(SRC_DIR)/ApolloShowHiddenPostsHooks.xm \
     $(SRC_DIR)/ApolloGatedSubreddit.m \
@@ -225,8 +233,12 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloNewVideoPost.xm \
     $(SRC_DIR)/ApolloPhotoPostComposerScrollFix.xm \
     $(SRC_DIR)/ApolloMarkdownToolbarGif.xm \
+    $(SRC_DIR)/ApolloNativeGiphyComment.m \
     $(SRC_DIR)/ApolloComposerToolbarTint.xm \
     $(SRC_DIR)/ApolloComposerGlassToolbar.xm \
+    $(SRC_DIR)/ApolloComposerTranslate.xm \
+    $(SRC_DIR)/ApolloComposerTranslateText.m \
+    $(SRC_DIR)/ApolloComposerTranslation.swift \
     $(SRC_DIR)/ApolloComposerLayout.xm \
     $(SRC_DIR)/ApolloComposerMentionGuard.xm \
     $(SRC_DIR)/ApolloPostComposerStyle.xm \
@@ -284,6 +296,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloTabBarTitles.xm \
     $(SRC_DIR)/ApolloTabBarStyle.xm \
     $(SRC_DIR)/ApolloHolidayTabIcons.xm \
+    $(SRC_DIR)/ApolloHolidayArt.m \
+    $(SRC_DIR)/ApolloHolidayButtons.xm \
+    $(SRC_DIR)/ApolloHolidayEffects.xm \
+    $(SRC_DIR)/ApolloHolidayLights.xm \
     $(SRC_DIR)/ApolloScrollEdgePopFix.xm \
     $(SRC_DIR)/ApolloInterruptibleNavTransition.xm \
     $(SRC_DIR)/ApolloSystemBackSwipeGuard.xm \
@@ -342,6 +358,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloSavedItemsDeduplicator.m \
     $(SRC_DIR)/ApolloSavedCategories.xm \
     $(SRC_DIR)/ApolloSwiftIvarBridge.swift \
+    $(SRC_DIR)/ApolloCommentSnapshots.swift \
     $(SRC_DIR)/ApolloUserFlair.xm \
     $(SRC_DIR)/ApolloOwnCommentFlair.xm \
     $(SRC_DIR)/ApolloFlairColors.xm \
@@ -395,6 +412,12 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloScrollToTop.xm \
     $(SRC_DIR)/ApolloInboxCommentScroll.xm \
     $(SRC_DIR)/ApolloFloatingTabs.xm \
+    $(SRC_DIR)/ApolloAnimeDetection.m \
+    $(SRC_DIR)/ApolloAnimeTracker.m \
+    $(SRC_DIR)/ApolloAnimeTitleAssist.m \
+    $(SRC_DIR)/ApolloAnimeTrackerAuth.m \
+    $(SRC_DIR)/ApolloAnimeLookupViewController.m \
+    $(SRC_DIR)/ApolloAnimeTrackerMenu.xm \
     $(SRC_DIR)/ApolloFloatingTabsCrests.m \
     $(SRC_DIR)/ApolloMediaPreviewErrorFix.xm \
     $(SRC_DIR)/ApolloRedgifsMissingDuration.m \
@@ -547,6 +570,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/InlineMediaSettingsViewController.m \
     $(SRC_DIR)/settings/InfoRowSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloOpenInAppViewController.m \
+    $(SRC_DIR)/settings/ApolloAnimeLookupSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionViewController.m \
     $(SRC_DIR)/settings/ApolloLinkCompanionIconData.m \
     $(SRC_DIR)/settings/TranslationSettingsViewController.m \
@@ -660,6 +684,20 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
+
+# Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
+# project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its
+# environment (the workflows pass the MAL_CLIENT_ID secret, a maintainer exports
+# it) compiles it in, and MyAnimeList sign-in is one tap. A build without it
+# asks for a pasted Client ID in Settings instead. The notice below says which
+# one a build is, without printing the id. Theos keys object files on the
+# flags, so setting or clearing the variable rebuilds on its own.
+ifneq ($(strip $(APOLLO_MAL_CLIENT_ID)),)
+ApolloReborn_CFLAGS += -DAPOLLO_MAL_CLIENT_ID=$(strip $(APOLLO_MAL_CLIENT_ID))
+$(info [ApolloReborn] Anime Lookup: MyAnimeList client ID set, sign-in is one tap)
+else
+$(info [ApolloReborn] Anime Lookup: no APOLLO_MAL_CLIENT_ID, MyAnimeList sign-in asks for a pasted Client ID)
+endif
 
 # Simulator/dev builds (APOLLO_SIM_BUILD=1; see scripts/run-in-sim.sh) trim the
 # device-only pieces so the tweak links and loads against the iOS simulator SDK:
