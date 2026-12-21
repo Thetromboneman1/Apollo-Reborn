@@ -2,6 +2,11 @@
 """Deploy the apollo-ota install worker and publish a signed IPA to it.
 
     python3 scripts/cloud/apollo_ota.py publish --ipa Apollo-signed.ipa --note "..."
+    python3 scripts/cloud/apollo_ota.py publish --ipa X-signed.ipa --slug x --title X ...
+
+The page has one slot per app (--slug): publishing replaces only that slot's
+build, so an Apollo build and a signed IPA from the "Sign IPA" workflow sit
+side by side.
 
 Reads from the same 1Password vault as asc_signing.py:
 
@@ -23,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import sys
 import time
@@ -38,6 +44,9 @@ from asc_signing import SetupError, Vault, field_value, ipa_bundle_info, log  # 
 CF_API = "https://api.cloudflare.com/client/v4"
 WORKER = "apollo-ota"
 SLUG = "apollo"
+# Every slot the deployed worker serves. A publish to another slug adds it for
+# that deploy only, so list long-lived slots here.
+APP_SLOTS = ("apollo", "x")
 TOKEN_ITEM = "Cloudflare API Token"
 STATE_ITEM = "Apollo OTA"
 CHUNK = 20 * 1024 * 1024
@@ -217,14 +226,18 @@ def ensure_access(cf: Cloudflare, account: str, host: str) -> tuple[str, str]:
     return team, created["aud"]
 
 
-def deploy(cf: Cloudflare, account: str, state: dict, team: str, aud: str) -> None:
+def app_slots(slug: str) -> str:
+    return ",".join(dict.fromkeys([*APP_SLOTS, slug]))
+
+
+def deploy(cf: Cloudflare, account: str, state: dict, team: str, aud: str, slug: str = SLUG) -> None:
     boundary = "----apollo" + uuid.uuid4().hex
     metadata = {
         "main_module": "worker.js",
         "compatibility_date": "2026-12-01",
         "bindings": [
             {"type": "kv_namespace", "name": "KV", "namespace_id": state["kv_namespace_id"]},
-            {"type": "plain_text", "name": "APPS", "text": SLUG},
+            {"type": "plain_text", "name": "APPS", "text": app_slots(slug)},
             {"type": "plain_text", "name": "TEAM", "text": team},
             {"type": "plain_text", "name": "AUD", "text": aud},
             {"type": "secret_text", "name": "TOKEN_SHA",
@@ -266,19 +279,20 @@ def put(url: str, token: str, data: bytes, opener: Callable[..., Any] = urllib.r
     raise SetupError(f"Upload to {url.split('/u/')[0]} kept failing.")
 
 
-def upload(host: str, token: str, ipa: Path, note: str, build_id: str) -> dict:
+def upload(host: str, token: str, ipa: Path, note: str, build_id: str,
+           slug: str = SLUG, title: str = "Apollo") -> dict:
     info = ipa_bundle_info(ipa)
     size = ipa.stat().st_size
     chunks = math.ceil(size / CHUNK)
-    base = f"https://{host}/u/{SLUG}"
+    base = f"https://{host}/u/{slug}"
     with ipa.open("rb") as handle:
         for index in range(chunks):
             put(f"{base}/chunk/{build_id}/{index}", token, handle.read(CHUNK))
             log(f"OTA: uploaded chunk {index + 1}/{chunks}.")
     meta = {"bundleId": info["bundle_id"], "version": info["version"], "build": build_id,
-            "buildId": build_id, "title": "Apollo", "size": size, "chunks": chunks, "note": note}
+            "buildId": build_id, "title": title, "size": size, "chunks": chunks, "note": note}
     put(f"{base}/meta", token, json.dumps(meta).encode())
-    log(f"OTA: published {info['version']} ({build_id}), {size / 1048576:.1f} MB.")
+    log(f"OTA: published {title} {info['version']} ({build_id}), {size / 1048576:.1f} MB.")
     return meta
 
 
@@ -289,13 +303,19 @@ def publish(args: argparse.Namespace) -> int:
     state = ensure_state(cf, account, vault)
     host = worker_host(cf, account)
     team, aud = ensure_access(cf, account, host)
-    deploy(cf, account, state, team, aud)
-    upload(host, state["upload_token"], Path(args.ipa), args.note, args.build_id)
+    deploy(cf, account, state, team, aud, args.slug)
+    upload(host, state["upload_token"], Path(args.ipa), args.note, args.build_id, args.slug, args.title)
     url = f"https://{host}/install"
     if args.url_file:
         Path(args.url_file).write_text(url + "\n")
     log(f"Install page: {url}")
     return 0
+
+
+def slug_arg(value: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", value):
+        raise argparse.ArgumentTypeError("use 1-32 lowercase letters, digits or dashes")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -307,6 +327,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--build-id", required=True, help="e.g. <run number>-<short sha>")
     p.add_argument("--note", default="")
     p.add_argument("--url-file")
+    p.add_argument("--slug", default=SLUG, type=slug_arg, help="install page slot (default: apollo)")
+    p.add_argument("--title", default="Apollo", help="name shown on the install page")
     args = parser.parse_args(argv)
     try:
         return publish(args)
