@@ -1,6 +1,6 @@
 {
   "dylib": "XVideoHoldDownload.dylib",
   "sources": ["XVideoHoldDownload.m"],
-  "frameworks": ["Foundation", "UIKit"],
+  "frameworks": ["Foundation", "UIKit", "CoreGraphics"],
   "min_ios": "15.0"
 }
