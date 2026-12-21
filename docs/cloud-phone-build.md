@@ -14,6 +14,7 @@ page on Cloudflare serves it. CornMB is not involved.
 | `Apollo Cloud` vault | 1Password | Every secret; only the build's service account can open it |
 | `.github/workflows/sign-ipa.yml` | GitHub Actions | Signs any IPA from a link and publishes it in its own slot on the same page |
 | `scripts/cloud/fetch_ipa.py` | runner | Downloads that IPA (direct or Google Drive link) without logging the link |
+| `scripts/cloud/sealed_link.py` | runner / session | Encrypts the link for the request file; only the vault's `Sign IPA Key` opens it |
 | `.github/workflows/boneman-upstream-sync.yml` | GitHub Actions | Merges upstream main and every open upstream PR into a fork PR |
 
 ## One-time setup (all from an iPhone)
@@ -116,17 +117,28 @@ iPhone: open it in Safari, sign in through Cloudflare Access, tap
 
 `Sign IPA` signs an IPA that wasn't built here with the same certificate and
 profile, then publishes it on the same install page in its own slot, so
-Apollo stays there too. Request file:
+Apollo stays there too.
+
+The download link never goes into this public repo or its logs. The runner
+keeps an X25519 key, `Sign IPA Key`, in the `Apollo Cloud` vault, and the
+request file carries the link encrypted with its public half
+(`scripts/cloud/sealed_link.py`):
+
+1. Push a request with no link. The run creates the key if needed, signs
+   nothing, and shows the public key as a "Sign IPA public key" notice and in
+   its summary. The key stays the same, so this is needed once.
+2. Seal the link (anywhere with Python `cryptography`):
+   `echo '<link>' | python3 scripts/cloud/sealed_link.py seal --pubkey <key>`
+3. Push a request with the result:
 
 ```json
-{"requested_at": "2026-12-21T01:10:00Z", "url": "https://drive.google.com/file/d/<id>/view",
+{"requested_at": "2026-12-21T01:10:00Z", "url_sealed": "v1.…",
  "slug": "x", "title": "X", "note": "X 12.53 with NeoFreeBird"}
 ```
 
-- `url`: a direct https link, or a Google Drive file shared as "Anyone with
-  the link". The workflow masks it in the log, but the request file itself
-  is public on this fork; Run workflow (where the link is a form field) keeps
-  it out of the repo.
+- The link is a direct https link, or a Google Drive file shared as "Anyone
+  with the link". Run workflow (once this is on main) also takes a plain
+  link in its form; the run masks it in the log.
 - `slug`: the page slot (`x` is kept on every deploy; another slug lasts
   until the next publish elsewhere). `apollo` is refused: it's Phone build's.
 - The IPA keeps its bundle ID. iOS won't install it over an App Store copy of
