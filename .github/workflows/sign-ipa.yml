@@ -102,6 +102,7 @@ jobs:
           title = str(req.get("title") or slug).strip()
           note = str(req.get("note") or "")
           worker = str(req.get("worker") or "apollo-ota").strip()
+          auto_tweaks = "0" if req.get("auto_tweaks") is False else "1"
           tweaks = req.get("tweaks") or []
           tweaks = ",".join(tweaks) if isinstance(tweaks, list) else str(tweaks)
           if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", slug) or slug == "apollo":
@@ -119,7 +120,7 @@ jobs:
                   handle.write(url)
           mode = "sign" if (sealed or url) else "key"
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160]), ("SIGN_TWEAKS", tweaks[:200]), ("SIGN_WORKER", worker)):
+              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160]), ("SIGN_TWEAKS", tweaks[:200]), ("SIGN_WORKER", worker), ("SIGN_AUTO_TWEAKS", auto_tweaks)):
                   env.write(f"{key}={value.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
           print(f"Mode {mode}, slot {slug} on {worker}, title {title[:40]!r}.")
           PY
@@ -145,8 +146,11 @@ jobs:
       - name: Build and inject tweaks
         if: env.SIGN_MODE == 'sign'
         # cloud/tweaks/auto.json: tweaks an app always gets (X: x-share-media, x-video-hold-download),
-        # plus any "tweaks" named in the request.
-        run: python3 scripts/cloud/add_tweaks.py --ipa "$RUNNER_TEMP/unsigned/unsigned.ipa" --tweaks "$SIGN_TWEAKS" --list-file "$RUNNER_TEMP/tweaks.txt"
+        # plus any "tweaks" named in the request. "auto_tweaks": false skips the automatic ones (a test build).
+        run: |
+          no_auto=()
+          [[ "$SIGN_AUTO_TWEAKS" == 0 ]] && no_auto=(--no-auto)
+          python3 scripts/cloud/add_tweaks.py --ipa "$RUNNER_TEMP/unsigned/unsigned.ipa" --tweaks "$SIGN_TWEAKS" --list-file "$RUNNER_TEMP/tweaks.txt" "${no_auto[@]}"
 
       - name: Get the cloud certificate and profile
         if: env.SIGN_MODE == 'sign'

@@ -43,8 +43,8 @@ def app_info(ipa: Path) -> dict:
             "executable": info.get("CFBundleExecutable", "")}
 
 
-def plan(bundle_id: str, requested: list[str], tweaks_dir: Path = TWEAKS) -> list[str]:
-    auto = json.loads((tweaks_dir / "auto.json").read_text())
+def plan(bundle_id: str, requested: list[str], tweaks_dir: Path = TWEAKS, auto_tweaks: bool = True) -> list[str]:
+    auto = json.loads((tweaks_dir / "auto.json").read_text()) if auto_tweaks else {}
     names = list(dict.fromkeys([*auto.get(bundle_id, []), *requested]))
     for name in names:
         if not NAME.match(name) or not (tweaks_dir / name / "tweak.json").is_file():
@@ -87,11 +87,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tweaks", default="", help="comma-separated extra tweaks for this run")
     parser.add_argument("--list-file", help="write the injected tweak names here, one per line")
     parser.add_argument("--plan-only", action="store_true", help="print the tweaks without building")
+    parser.add_argument("--no-auto", action="store_true",
+                        help="skip the tweaks auto.json lists for this app (to test the app without them)")
     args = parser.parse_args(argv)
     try:
         ipa = Path(args.ipa)
         info = app_info(ipa)
-        names = plan(info["bundle_id"], [t.strip() for t in args.tweaks.split(",") if t.strip()])
+        names = plan(info["bundle_id"], [t.strip() for t in args.tweaks.split(",") if t.strip()],
+                     auto_tweaks=not args.no_auto)
         print(f"{info['bundle_id']}: tweaks {', '.join(names) or 'none'}", flush=True)
         if args.list_file:
             Path(args.list_file).write_text("".join(f"{n}\n" for n in names))

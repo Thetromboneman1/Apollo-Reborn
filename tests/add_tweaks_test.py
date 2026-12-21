@@ -33,6 +33,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(add_tweaks.plan("com.atebits.Tweetie2", []), x_fixes)
         self.assertEqual(add_tweaks.plan("com.atebits.Tweetie2", ["x-share-media"]), x_fixes)
         self.assertEqual(add_tweaks.plan("com.example.other", []), [])
+        self.assertEqual(add_tweaks.plan("com.atebits.Tweetie2", [], auto_tweaks=False), [])
         with self.assertRaisesRegex(add_tweaks.TweakError, "Unknown tweak"):
             add_tweaks.plan("com.example.other", ["../etc"])
 
