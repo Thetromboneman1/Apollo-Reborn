@@ -8,5 +8,6 @@ branch. This is how Claude cloud sessions, which can push but can't press
 |---|---|
 | `phone-build.json` | Phone build: build, sign, publish to the install page |
 | `upstream-sync.json` | Boneman Upstream Sync: upstream main + every open upstream PR |
+| `sign-ipa.json` | Sign IPA: sign the IPA at `url`, publish it to the page's `slug` slot |
 
 Content: `{"requested_at": "<UTC time>", "note": "<shown on the install page>"}`.

@@ -42,9 +42,10 @@ class FakeCloudflare:
 
     def __call__(self, req, timeout=0):
         method, url = req.get_method(), req.full_url
-        if "/u/apollo/" in url:
+        if "/u/" in url:
             assert req.headers["X-upload-token"]
-            self.uploads[url.split("/u/apollo/")[1]] = req.data
+            slot, rest = url.split("/u/", 1)[1].split("/", 1)
+            self.uploads[rest if slot == "apollo" else f"{slot}:{rest}"] = req.data
             return FakeResponse(b"ok")
         path = url.replace(ota.CF_API, "")
         self.calls.append((method, path, req.data))
@@ -89,7 +90,7 @@ class FakeCloudflare:
 
 
 class PublishTests(unittest.TestCase):
-    def run_publish(self, cf: FakeCloudflare, op: FakeOp, size=45 * 1024 * 1024):
+    def run_publish(self, cf: FakeCloudflare, op: FakeOp, size=45 * 1024 * 1024, extra=()):
         original_cf = ota.Cloudflare.__init__
         original_vault = ota.Vault.__init__
         original_put = ota.put
@@ -104,7 +105,7 @@ class PublishTests(unittest.TestCase):
                 size = ipa.stat().st_size
                 url_file = Path(tmp) / "url.txt"
                 code = ota.main(["publish", "--ipa", str(ipa), "--build-id", "42-abc1234", "--note", "n",
-                                 "--url-file", str(url_file)])
+                                 "--url-file", str(url_file), *extra])
                 return code, (url_file.read_text().strip() if url_file.exists() else "")
         finally:
             ota.Cloudflare.__init__ = original_cf
@@ -134,12 +135,26 @@ class PublishTests(unittest.TestCase):
         bindings = {b["name"]: b for b in metadata["bindings"]}
         self.assertEqual(bindings["TOKEN_SHA"]["text"], hashlib.sha256(state["upload_token"].encode()).hexdigest())
         self.assertEqual(bindings["TOKEN_SHA"]["type"], "secret_text")
+        self.assertEqual(bindings["APPS"]["text"], "apollo,x")
         self.assertEqual((bindings["AUD"]["text"], bindings["TEAM"]["text"], bindings["KV"]["namespace_id"]),
                          ("apolloaud", "https://corn.cloudflareaccess.com", "kv1"))
         self.assertEqual(sorted(cf.uploads), ["chunk/42-abc1234/0", "chunk/42-abc1234/1", "chunk/42-abc1234/2", "meta"])
         meta = json.loads(cf.uploads["meta"])
-        self.assertEqual((meta["chunks"], meta["bundleId"]), (3, "com.christianselig.Apollo"))
+        self.assertEqual((meta["chunks"], meta["bundleId"], meta["title"]), (3, "com.christianselig.Apollo", "Apollo"))
         self.assertEqual(sum(len(cf.uploads[f"chunk/42-abc1234/{i}"]) for i in range(3)), meta["size"])
+
+    def test_another_slot_publishes_beside_apollo_under_its_own_title(self):
+        cf = FakeCloudflare()
+        code, _ = self.run_publish(cf, self.token_op(), size=1024, extra=["--slug", "x", "--title", "X"])
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(cf.uploads), ["x:chunk/42-abc1234/0", "x:meta"])
+        self.assertEqual(json.loads(cf.uploads["x:meta"])["title"], "X")
+        deploy = next(d for m, p, d in cf.calls if m == "PUT")
+        metadata = json.loads(deploy.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "apollo,x")
+        self.assertEqual(ota.app_slots("tv"), "apollo,x,tv")
+        with self.assertRaises(SystemExit):
+            ota.main(["publish", "--ipa", "a.ipa", "--build-id", "1", "--slug", "../apollo"])
 
     def test_token_item_with_another_cloudflare_title_is_used(self):
         op = FakeOp({"MCP Cloudflare": {"id": "t", "title": "MCP Cloudflare", "vault": {"id": "v1"}, "fields": [

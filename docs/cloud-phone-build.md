@@ -12,6 +12,8 @@ page on Cloudflare serves it. CornMB is not involved.
 | `scripts/cloud/apollo_ota.py` | runner | Deploys the `apollo-ota` worker, protects it with Access, uploads the IPA |
 | `cloud/apollo-ota/worker.js` | Cloudflare | The install page, same design as `facebook-ota` |
 | `Apollo Cloud` vault | 1Password | Every secret; only the build's service account can open it |
+| `.github/workflows/sign-ipa.yml` | GitHub Actions | Signs any IPA from a link and publishes it in its own slot on the same page |
+| `scripts/cloud/fetch_ipa.py` | runner | Downloads that IPA (direct or Google Drive link) without logging the link |
 | `.github/workflows/boneman-upstream-sync.yml` | GitHub Actions | Merges upstream main and every open upstream PR into a fork PR |
 
 ## One-time setup (all from an iPhone)
@@ -89,6 +91,7 @@ From a Claude cloud session, on the session's own branch:
 |---|---|
 | Phone build of this branch | a change to `.github/cloud-requests/phone-build.json` |
 | Upstream sync (main + every open upstream PR) | a change to `.github/cloud-requests/upstream-sync.json` |
+| Sign another IPA (e.g. X) | a change to `.github/cloud-requests/sign-ipa.json` |
 
 Pushes to `main` never trigger either. Example request file:
 
@@ -108,6 +111,29 @@ When it finishes, the run's summary shows the install page,
 lifecycle email arrives. The address stays the same for every build. On the
 iPhone: open it in Safari, sign in through Cloudflare Access, tap
 **Install Apollo**. Install buttons last 2 hours; reload for fresh ones.
+
+## Signing another IPA
+
+`Sign IPA` signs an IPA that wasn't built here with the same certificate and
+profile, then publishes it on the same install page in its own slot, so
+Apollo stays there too. Request file:
+
+```json
+{"requested_at": "2026-12-21T01:10:00Z", "url": "https://drive.google.com/file/d/<id>/view",
+ "slug": "x", "title": "X", "note": "X 12.53 with NeoFreeBird"}
+```
+
+- `url`: a direct https link, or a Google Drive file shared as "Anyone with
+  the link". The workflow masks it in the log, but the request file itself
+  is public on this fork; Run workflow (where the link is a form field) keeps
+  it out of the repo.
+- `slug`: the page slot (`x` is kept on every deploy; another slug lasts
+  until the next publish elsewhere). `apollo` is refused: it's Phone build's.
+- The IPA keeps its bundle ID. iOS won't install it over an App Store copy of
+  the same app (a different team signed that one): delete the App Store app
+  first. Entitlements come from the wildcard profile, so app groups, push
+  and iCloud aren't available; extensions that rely on an app group may not
+  share data with the app.
 
 ## Renewal and limits
 
