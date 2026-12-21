@@ -2,11 +2,9 @@
 """Deploy the apollo-ota install worker and publish a signed IPA to it.
 
     python3 scripts/cloud/apollo_ota.py publish --ipa Apollo-signed.ipa --note "..."
-    python3 scripts/cloud/apollo_ota.py publish --ipa X-signed.ipa --slug x --title X ...
 
 The page has one slot per app (--slug): publishing replaces only that slot's
-build, so an Apollo build and a signed IPA from the "Sign IPA" workflow sit
-side by side.
+build.
 
 Reads from the same 1Password vault as asc_signing.py:
 
@@ -46,7 +44,7 @@ WORKER = "apollo-ota"
 SLUG = "apollo"
 # Every slot the deployed worker serves. A publish to another slug adds it for
 # that deploy only, so list long-lived slots here.
-APP_SLOTS = ("apollo", "x")
+APP_SLOTS = ("apollo",)
 TOKEN_ITEM = "Cloudflare API Token"
 STATE_ITEM = "Apollo OTA"
 CHUNK = 20 * 1024 * 1024
