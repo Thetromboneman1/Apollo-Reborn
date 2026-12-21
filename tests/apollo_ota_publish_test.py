@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
+import re
+import urllib.error
 import json
 import sys
 import tempfile
@@ -28,7 +31,12 @@ ACCOUNT = "acc1"
 
 
 class FakeCloudflare:
-    def __init__(self, with_template=True, reusable=False, existing_bypass_app=False):
+    """The Cloudflare API plus the deployed worker's /u/ upload and /d/ download paths."""
+
+    def __init__(self, with_template=True, reusable=False, existing_bypass_app=False, corrupt_download=False):
+        self.kv: dict[str, str] = {}
+        self.corrupt_download = corrupt_download
+        self.downloads: list[str] = []
         self.calls: list[tuple[str, str, bytes | None]] = []
         self.existing_bypass_app = existing_bypass_app
         self.access_updated: dict | None = None
@@ -47,8 +55,18 @@ class FakeCloudflare:
             slot, rest = url.split("/u/", 1)[1].split("/", 1)
             self.uploads[rest if slot == "apollo" else f"{slot}:{rest}"] = req.data
             return FakeResponse(b"ok")
+        if "/d/" in url:
+            return self.worker_download(url)
         path = url.replace(ota.CF_API, "")
         self.calls.append((method, path, req.data))
+        kv = re.fullmatch(rf"/accounts/{ACCOUNT}/storage/kv/namespaces/kv1/values/(\w+)", path)
+        if kv:
+            if method == "PUT":
+                self.kv[kv.group(1)] = req.data.decode()
+                return self.ok({})
+            if kv.group(1) not in self.kv:
+                raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+            return FakeResponse(self.kv[kv.group(1)].encode())
         if path.startswith("/accounts?"):
             return self.ok([{"id": ACCOUNT}])
         if path.startswith(f"/accounts/{ACCOUNT}/storage/kv/namespaces?"):
@@ -82,11 +100,32 @@ class FakeCloudflare:
         if path == f"/accounts/{ACCOUNT}/access/apps" and method == "POST":
             self.access_created = json.loads(req.data)
             return self.ok({"id": "new", "aud": "apolloaud"})
-        if path == f"/accounts/{ACCOUNT}/workers/scripts/apollo-ota" and method == "PUT":
-            return self.ok({"id": "apollo-ota"})
-        if path == f"/accounts/{ACCOUNT}/workers/scripts/apollo-ota/subdomain":
-            return self.ok({"enabled": True})
+        script = re.fullmatch(rf"/accounts/{ACCOUNT}/workers/scripts/([a-z0-9-]+)(/subdomain)?", path)
+        if script and method in ("PUT", "POST"):
+            self.scripts = getattr(self, "scripts", []) + [script.group(1)]
+            return self.ok({"id": script.group(1)})
         raise AssertionError(f"unexpected {method} {path}")
+
+    def worker_download(self, url):
+        """worker.js download(): checks the link token, then serves the manifest or the joined chunks."""
+        host, rest = url.split("://", 1)[1].split("/", 1)
+        _, tok, slot, file = rest.split("/")
+        exp, mac = tok.split("-")
+        want = hmac.new(self.kv["signkey"].encode(), ("dl." + exp).encode(), hashlib.sha256).hexdigest()
+        if mac != want:
+            raise urllib.error.HTTPError(url, 403, "Link expired", {}, None)
+        self.downloads.append(file)
+        prefix = "" if slot == "apollo" else f"{slot}:"
+        meta = json.loads(self.uploads[prefix + "meta"])
+        base = f"https://{host}/d/{tok}/{slot}"
+        if file == "manifest.plist":
+            return FakeResponse((f"<string>{base}/app.ipa</string><string>{meta['bundleId']}</string>").encode())
+        body = b"".join(self.uploads[f"{prefix}chunk/{meta['buildId']}/{i}"] for i in range(meta["chunks"]))
+        if self.corrupt_download:
+            body = body[:-1] + b"!"
+        response = FakeResponse(body)
+        response.headers = {"content-length": str(meta["size"])}
+        return response
 
 
 class PublishTests(unittest.TestCase):
@@ -183,6 +222,37 @@ class PublishTests(unittest.TestCase):
         self.assertIsNone(cf.access_created)
         self.assertEqual([p["decision"] for p in cf.access_updated["policies"]], ["allow"])
         self.assertEqual(cf.access_updated["domain"], "apollo-ota.corn.workers.dev/install")
+
+    def test_publish_downloads_the_build_back_like_an_iphone(self):
+        cf = FakeCloudflare()
+        self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 0)
+        self.assertEqual(cf.downloads, ["manifest.plist", "app.ipa"])
+        self.assertEqual(len(cf.kv["signkey"]), 64)
+        token = ota.mint_link_token("k", ttl=60, now=1000)
+        self.assertEqual(token, "1060-" + hmac.new(b"k", b"dl.1060", hashlib.sha256).hexdigest())
+
+    def test_a_download_that_differs_from_the_signed_ipa_fails_the_publish(self):
+        cf = FakeCloudflare(corrupt_download=True)
+        self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 2)
+
+    def test_its_own_worker_gets_its_own_page_namespace_and_state(self):
+        cf, op = FakeCloudflare(), self.token_op()
+        code, url = self.run_publish(cf, op, size=1024, extra=["--worker", "x-install-ota", "--slug", "x",
+                                                                "--title", "X"])
+        self.assertEqual(code, 0)
+        self.assertEqual(url, "https://x-install-ota.corn.workers.dev/install")
+        self.assertIn("Apollo OTA (x-install-ota)", op.items)
+        self.assertNotIn("Apollo OTA", op.items)
+        self.assertEqual(cf.access_created["domain"], "x-install-ota.corn.workers.dev/install")
+        self.assertEqual(set(cf.scripts), {"x-install-ota"})
+        created = next(json.loads(d) for m, p, d in cf.calls if m == "POST" and p.endswith("/kv/namespaces"))
+        self.assertEqual(created["title"], "x-install-ota")
+        deploy = next(d for m, p, d in cf.calls if m == "PUT" and "/workers/scripts/" in p)
+        metadata = json.loads(deploy.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
+        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "x")
+        for bad in ("x-ota", "facebook-ota", "x-install", "../a-ota"):
+            with self.assertRaises(SystemExit):
+                ota.main(["publish", "--ipa", "a.ipa", "--build-id", "1", "--worker", bad])
 
     def test_without_an_existing_ota_access_app_it_stops_instead_of_guessing(self):
         cf = FakeCloudflare(with_template=False)

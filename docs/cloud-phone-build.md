@@ -142,6 +142,11 @@ request file carries the link encrypted with its public half
   link in its form; the run masks it in the log.
 - `slug`: the page slot (`x` is kept on every deploy; another slug lasts
   until the next publish elsewhere). `apollo` is refused: it's Phone build's.
+- `worker`: the install worker to publish to (default `apollo-ota`). X uses
+  its own, `x-install-ota` (its own page, KV namespace and 1Password state
+  item `Apollo OTA (x-install-ota)`). Every publish then downloads the build
+  back through the install link, the way an iPhone does, and fails unless
+  every byte matches the signed IPA.
 - Tweaks: before signing, `scripts/cloud/add_tweaks.py` builds and injects
   the tweaks under `cloud/tweaks/` that `cloud/tweaks/auto.json` lists for
   the IPA's bundle ID, plus any named in the request (`"tweaks": [...]`).

@@ -101,10 +101,13 @@ jobs:
           slug = str(req.get("slug") or "x").strip()
           title = str(req.get("title") or slug).strip()
           note = str(req.get("note") or "")
+          worker = str(req.get("worker") or "apollo-ota").strip()
           tweaks = req.get("tweaks") or []
           tweaks = ",".join(tweaks) if isinstance(tweaks, list) else str(tweaks)
           if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", slug) or slug == "apollo":
               sys.exit("::error title=Sign IPA::slug must be lowercase letters, digits or dashes, and not 'apollo' (Phone build's slot).")
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}-ota", worker) or worker in ("x-ota", "facebook-ota", "rxtiktok-ota"):
+              sys.exit("::error title=Sign IPA::worker must end in -ota and not be another install page's worker.")
           link = os.path.join(os.environ["RUNNER_TEMP"], "sign-ipa-link.txt")
           if sealed:
               rc = subprocess.run([sys.executable, "scripts/cloud/sealed_link.py", "open", "--sealed", sealed, "--out", link]).returncode
@@ -116,9 +119,9 @@ jobs:
                   handle.write(url)
           mode = "sign" if (sealed or url) else "key"
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160]), ("SIGN_TWEAKS", tweaks[:200])):
+              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160]), ("SIGN_TWEAKS", tweaks[:200]), ("SIGN_WORKER", worker)):
                   env.write(f"{key}={value.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
-          print(f"Mode {mode}, slot {slug}, title {title[:40]!r}.")
+          print(f"Mode {mode}, slot {slug} on {worker}, title {title[:40]!r}.")
           PY
 
       - name: Show the public key for sealing a link
@@ -183,7 +186,7 @@ jobs:
         run: |
           python scripts/cloud/apollo_ota.py publish \
             --ipa "$RUNNER_TEMP/signed.ipa" \
-            --slug "$SIGN_SLUG" --title "$SIGN_TITLE" \
+            --worker "$SIGN_WORKER" --slug "$SIGN_SLUG" --title "$SIGN_TITLE" \
             --build-id "${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}" \
             --note "$SIGN_NOTE" \
             --url-file "$RUNNER_TEMP/install-url.txt"
