@@ -1,0 +1,4 @@
+{
+  "_comment": "Tweaks the Sign IPA workflow always injects, by the IPA's bundle ID. Each name is a folder under cloud/tweaks/.",
+  "com.atebits.Tweetie2": ["x-share-media"]
+}

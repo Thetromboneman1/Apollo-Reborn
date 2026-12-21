@@ -14,6 +14,7 @@ page on Cloudflare serves it. CornMB is not involved.
 | `Apollo Cloud` vault | 1Password | Every secret; only the build's service account can open it |
 | `.github/workflows/sign-ipa.yml` | GitHub Actions | Signs any IPA from a link and publishes it in its own slot on the same page |
 | `scripts/cloud/fetch_ipa.py` | runner | Downloads that IPA (direct or Google Drive link) without logging the link |
+| `scripts/cloud/add_tweaks.py` | runner | Builds the IPA's tweaks (`cloud/tweaks/`) and injects them before signing |
 | `scripts/cloud/sealed_link.py` | runner / session | Encrypts the link for the request file; only the vault's `Sign IPA Key` opens it |
 | `.github/workflows/boneman-upstream-sync.yml` | GitHub Actions | Merges upstream main and every open upstream PR into a fork PR |
 
@@ -141,6 +142,13 @@ request file carries the link encrypted with its public half
   link in its form; the run masks it in the log.
 - `slug`: the page slot (`x` is kept on every deploy; another slug lasts
   until the next publish elsewhere). `apollo` is refused: it's Phone build's.
+- Tweaks: before signing, `scripts/cloud/add_tweaks.py` builds and injects
+  the tweaks under `cloud/tweaks/` that `cloud/tweaks/auto.json` lists for
+  the IPA's bundle ID, plus any named in the request (`"tweaks": [...]`).
+  Every X build (`com.atebits.Tweetie2`) always gets `x-share-media`: post
+  links X shares or copies become `d.fixupx.com` links, so Messages shows only
+  the picture or video, not x.com's "Name (@handle) / N likes · N replies"
+  caption and X's own link card.
 - The IPA keeps its bundle ID. iOS won't install it over an App Store copy of
   the same app (a different team signed that one): delete the App Store app
   first. Entitlements come from the wildcard profile, so app groups, push

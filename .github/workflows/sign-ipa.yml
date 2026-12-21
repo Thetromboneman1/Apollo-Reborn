@@ -101,6 +101,8 @@ jobs:
           slug = str(req.get("slug") or "x").strip()
           title = str(req.get("title") or slug).strip()
           note = str(req.get("note") or "")
+          tweaks = req.get("tweaks") or []
+          tweaks = ",".join(tweaks) if isinstance(tweaks, list) else str(tweaks)
           if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", slug) or slug == "apollo":
               sys.exit("::error title=Sign IPA::slug must be lowercase letters, digits or dashes, and not 'apollo' (Phone build's slot).")
           link = os.path.join(os.environ["RUNNER_TEMP"], "sign-ipa-link.txt")
@@ -114,7 +116,7 @@ jobs:
                   handle.write(url)
           mode = "sign" if (sealed or url) else "key"
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160])):
+              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160]), ("SIGN_TWEAKS", tweaks[:200])):
                   env.write(f"{key}={value.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
           print(f"Mode {mode}, slot {slug}, title {title[:40]!r}.")
           PY
@@ -136,6 +138,12 @@ jobs:
       - name: Download the IPA
         if: env.SIGN_MODE == 'sign'
         run: python3 scripts/cloud/fetch_ipa.py --url-file "$RUNNER_TEMP/sign-ipa-link.txt" --out "$RUNNER_TEMP/unsigned/unsigned.ipa"
+
+      - name: Build and inject tweaks
+        if: env.SIGN_MODE == 'sign'
+        # cloud/tweaks/auto.json: tweaks an app always gets (X: x-share-media),
+        # plus any "tweaks" named in the request.
+        run: python3 scripts/cloud/add_tweaks.py --ipa "$RUNNER_TEMP/unsigned/unsigned.ipa" --tweaks "$SIGN_TWEAKS" --list-file "$RUNNER_TEMP/tweaks.txt"
 
       - name: Get the cloud certificate and profile
         if: env.SIGN_MODE == 'sign'
@@ -193,6 +201,8 @@ jobs:
           print(f"**Install page:** {sys.argv[2]}\n")
           print(f"- App: {app['title']} {app['version']} ({app['bundle_id']})")
           print(f"- Install page slot: {os.environ['SIGN_SLUG']}")
+          tweaks = open(os.path.join(os.environ['RUNNER_TEMP'], 'tweaks.txt')).read().split()
+          print(f"- Tweaks injected: {', '.join(tweaks) or 'none'}")
           print(f"- Certificate expires: {(s.get('certificate_expires') or '?')[:10]} (renewed automatically)")
           print(f"- Profile: app ID {s['profile_app_id']}, {s['profile_devices']} device(s), expires {(s.get('profile_expires') or '?')[:10]}")
           PY
