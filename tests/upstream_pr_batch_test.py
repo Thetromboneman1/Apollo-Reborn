@@ -565,5 +565,77 @@ class AssemblyTests(unittest.TestCase):
         self.assertIn("Merge upstream PR 1 exact head", merge_messages)
 
 
+    def pull_request(self, number: int, sha: str) -> object:
+        return BATCH.PullRequest(
+            number=number,
+            title=f"PR {number}",
+            url=f"https://github.com/owner/repo/pull/{number}",
+            draft=False,
+            base_ref="main",
+            head_ref=f"feature/{number}",
+            head_sha=sha,
+            head_repository="tester/repo",
+            author="tester",
+            mergeable="MERGEABLE",
+            merge_state="CLEAN",
+            review_decision="APPROVED",
+            checks="SUCCESS",
+            additions=1,
+            deletions=0,
+            changed_files=1,
+        )
+
+    def test_pull_requests_touching_workflows_actions_or_cloud_requests_are_skipped(self) -> None:
+        safe = self.make_pr(1, self.base, "feature.txt", "feature\n")
+        workflow = self.make_pr(2, self.base, ".github/workflows/steal.yml", "on: push\n")
+        action = self.make_pr(3, self.base, ".github/actions/setup/action.yml", "runs: {}\n")
+        request = self.make_pr(4, self.base, ".github/cloud-requests/sign-ipa.json", "{}\n")
+        # Stacked on the workflow PR: its own change is harmless, but merging it
+        # would bring the workflow file in too.
+        stacked = self.make_pr(5, workflow, "stacked.txt", "stacked\n")
+        command(self.root, "git", "switch", "--force-create", "main", self.base)
+
+        prs = [
+            self.pull_request(number, sha)
+            for number, sha in ((1, safe), (2, workflow), (3, action), (4, request), (5, stacked))
+        ]
+        manifest = self.assemble_snapshot(self.base, self.base, prs)
+        by_number = {item["pull_request"]["number"]: item for item in manifest["results"]}
+        self.assertEqual("merged", by_number[1]["status"])
+        for number, path in (
+            (2, ".github/workflows/steal.yml"),
+            (3, ".github/actions/setup/action.yml"),
+            (4, ".github/cloud-requests/sign-ipa.json"),
+            (5, ".github/workflows/steal.yml"),
+        ):
+            self.assertEqual("blocked-protected-paths", by_number[number]["status"], number)
+            self.assertEqual([path], by_number[number]["blocked_paths"], number)
+            self.assertFalse(by_number[number]["included"], number)
+        self.assertEqual(1, manifest["included_count"])
+        self.assertEqual(4, manifest["blocked_count"])
+        self.assertTrue(manifest["complete"])
+        changed = command(self.root, "git", "diff", "--name-only", f"{self.base}..HEAD")
+        self.assertEqual("feature.txt", changed.strip())
+        summary = (self.root / "summary.md").read_text(encoding="utf-8")
+        self.assertIn("change workflows, actions or cloud requests: **4**", summary)
+        self.assertNotIn("steal.yml", summary)
+
+    def test_other_github_files_still_merge(self) -> None:
+        template = self.make_pr(1, self.base, ".github/ISSUE_TEMPLATE/bug.yml", "name: bug\n")
+        command(self.root, "git", "switch", "--force-create", "main", self.base)
+        manifest = self.assemble_snapshot(self.base, self.base, [self.pull_request(1, template)])
+        self.assertEqual("merged", manifest["results"][0]["status"])
+        self.assertEqual(0, manifest["blocked_count"])
+
+    def test_protected_paths_helper(self) -> None:
+        self.assertEqual(
+            [".github/cloud-requests/x.json", ".github/workflows/a.yml"],
+            BATCH.protected_paths(
+                [".github/workflows/a.yml", "src/Tweak.xm", ".github/cloud-requests/x.json", ".github/scripts/x.py"]
+            ),
+        )
+        self.assertEqual([], BATCH.protected_paths(["github/workflows/a.yml", ".github/workflows"]))
+
+
 if __name__ == "__main__":
     unittest.main()

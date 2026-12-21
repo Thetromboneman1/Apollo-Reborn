@@ -276,6 +276,24 @@ def load_allowlist(path: Path | None, upstream_repository: str) -> dict[int, str
     return allowed
 
 
+# Paths an upstream pull request may never bring into the fork. The integration
+# branch is pushed with a personal token, and that push (and the fork pull request
+# opened from it) runs workflows with this repository's secrets, including the
+# signing token. A workflow file, a local action, or a cloud request file from
+# upstream would therefore run someone else's code with those secrets, so any
+# pull request that touches one is skipped. Review it by hand instead.
+PROTECTED_PATH_PREFIXES = (
+    ".github/workflows/",
+    ".github/actions/",
+    ".github/cloud-requests/",
+)
+
+
+def protected_paths(paths: list[str]) -> list[str]:
+    """Return the paths that upstream pull requests are not allowed to change."""
+    return sorted(path for path in paths if path.startswith(PROTECTED_PATH_PREFIXES))
+
+
 def trust_reason(pr: PullRequest, allowed: dict[int, str]) -> str | None:
     """Why this upstream head may be imported unreviewed, or None to hold it."""
     if pr.number in allowed:
@@ -532,6 +550,8 @@ def render_summary(manifest: dict[str, Any]) -> str:
         f"- PRs excluded by fork policy: **{len(manifest.get('excluded_pull_requests', []))}**",
         f"- PRs held for owner review (untrusted author, no upstream approval): "
         f"**{len(manifest.get('held_pull_requests', []))}**",
+        f"- PRs skipped because they change workflows, actions or cloud requests: "
+        f"**{manifest.get('blocked_count', 0)}**",
         f"- Exact heads present after assembly: **{manifest['included_count']}/{manifest['total']}**",
         f"- Complete: **{'yes' if manifest['complete'] else 'no'}**",
         "",
@@ -590,6 +610,13 @@ def render_summary(manifest: dict[str, Any]) -> str:
         )
         if result.get("merge_commit"):
             lines.append(f"- Integration merge commit: `{result['merge_commit']}`")
+        if result.get("blocked_paths"):
+            # Path names come from the contributor, so like titles they stay in the
+            # JSON manifest only.
+            lines.append(
+                "- Skipped: changes workflows, actions or cloud requests "
+                "(paths retained in the machine-readable manifest)"
+            )
         if result.get("conflict_files"):
             lines.append("- Conflict paths: retained in the machine-readable manifest")
         if result.get("error"):
@@ -737,6 +764,10 @@ def command_assemble(args: argparse.Namespace) -> int:
                         "error": ((merged_main.stdout or "") + (merged_main.stderr or ""))[-2000:].strip(),
                     }
 
+    # Everything after this point comes from upstream pull requests, which must
+    # never change protected paths (checked per PR below and again at the end).
+    pull_request_base = git(root, "rev-parse", "HEAD")
+
     fetch_errors: dict[int, str] = {}
     for pr in sorted(prs, key=lambda item: item.number):
         ref = f"refs/remotes/upstream-open-prs/{pr.number}"
@@ -765,9 +796,19 @@ def command_assemble(args: argparse.Namespace) -> int:
         print(f"::group::Upstream PR {pr.number}")
         print(f"head={pr.head_sha}")
         print(f"draft={pr.draft} merge_state={pr.merge_state} review={pr.review_decision} checks={pr.checks}")
+        blocked_paths: list[str] = []
+        if not is_ancestor(root, pr.head_sha, "HEAD"):
+            # What this PR would bring in: its changes since it split from HEAD.
+            blocked_paths = protected_paths(
+                git(root, "diff", "--name-only", "--no-renames", f"HEAD...{pr.head_sha}").splitlines()
+            )
         if is_ancestor(root, pr.head_sha, "HEAD"):
             record["status"] = "already-present" if is_ancestor(root, pr.head_sha, downstream) else "included-by-cohort"
             print(f"result={record['status']}")
+        elif blocked_paths:
+            record["status"] = "blocked-protected-paths"
+            record["blocked_paths"] = blocked_paths
+            print(f"result=blocked-protected-paths files={','.join(blocked_paths)}")
         else:
             before = git(root, "rev-parse", "HEAD")
             message = f"Merge upstream PR {pr.number} exact head"
@@ -829,9 +870,19 @@ def command_assemble(args: argparse.Namespace) -> int:
 
     results.sort(key=lambda item: int(item["pull_request"]["number"]))
     head = git(root, "rev-parse", "HEAD")
+    smuggled = protected_paths(
+        git(root, "diff", "--name-only", "--no-renames", f"{pull_request_base}..HEAD").splitlines()
+    )
+    if smuggled:
+        raise RuntimeError(
+            "upstream pull requests changed protected paths; refusing to publish: " + ", ".join(smuggled)
+        )
     included_count = sum(1 for record in results if record["included"])
+    blocked_count = sum(1 for record in results if record["status"] == "blocked-protected-paths")
     upstream_main_included = is_ancestor(root, upstream_main_sha, "HEAD")
-    complete = included_count == len(prs) and upstream_main_included
+    # Blocked PRs are left out on purpose, like held ones, so they don't count
+    # against completeness.
+    complete = included_count == len(prs) - blocked_count and upstream_main_included
     changed = head != downstream
     manifest = {
         **{key: value for key, value in snapshot.items() if key != "pull_requests"},
@@ -839,6 +890,7 @@ def command_assemble(args: argparse.Namespace) -> int:
         "assembled_head": head,
         "total": len(prs),
         "included_count": included_count,
+        "blocked_count": blocked_count,
         "upstream_main_included": upstream_main_included,
         "upstream_main_result": upstream_main_result,
         "complete": complete,
@@ -857,7 +909,10 @@ def command_assemble(args: argparse.Namespace) -> int:
             handle.write(f"complete={'true' if complete else 'false'}\n")
             handle.write(f"included_count={included_count}\n")
             handle.write(f"total={len(prs)}\n")
-    print(f"assembled {included_count}/{len(prs)} exact heads on {branch}; complete={complete}")
+    print(
+        f"assembled {included_count}/{len(prs)} exact heads on {branch}; "
+        f"skipped {blocked_count} touching protected paths; complete={complete}"
+    )
     return 0
 
 

@@ -34,6 +34,9 @@ env:
   # Outside contributors' upstream heads are held for review unless an upstream
   # maintainer authored or approved them, or they are allowlisted by number in
   # .github/upstream-pr-exclusions.json (scripts/upstream_pr_batch.py).
+  # Whoever wrote it, an upstream PR that changes .github/workflows/,
+  # .github/actions/ or .github/cloud-requests/ is always skipped: this
+  # workflow's push would otherwise run that code with this repository's secrets.
   TRUST_ALL: ${{ github.event_name == 'workflow_dispatch' && inputs.trust_all && 'true' || 'false' }}
 
 jobs:
