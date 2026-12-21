@@ -10,16 +10,21 @@ name: Sign IPA
 #     but main (how a Claude cloud session starts it), or
 #   - Actions > Sign IPA > Run workflow (GitHub website or app).
 #
-# The request names a direct https link or a Google Drive link shared as
-# "Anyone with the link". The link is never printed in the (public) log.
+# The link (direct https, or Google Drive shared as "Anyone with the link")
+# never enters this public repo or its logs: the request file carries it
+# encrypted ("url_sealed") with the public half of the "Sign IPA Key" in the
+# Apollo Cloud vault (scripts/cloud/sealed_link.py). A run with no link
+# creates that key if needed and shows its public half as a notice; that run
+# signs nothing. A Run workflow link (a form field) is used as is.
 
 on:
   workflow_dispatch:
     inputs:
       url:
-        description: 'IPA link (direct https, or Google Drive shared as Anyone with the link)'
-        required: true
+        description: 'IPA link (direct https, or Google Drive shared as Anyone with the link). Empty: show the public key for url_sealed'
+        required: false
         type: string
+        default: ''
       slug:
         description: 'Install page slot (lowercase, e.g. x)'
         required: true
@@ -69,36 +74,6 @@ jobs:
           persist-credentials: false
           submodules: false
 
-      - name: Read the request
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json, os, re
-          # Inputs come from the event payload, not env: an env value shows in
-          # the public log's step header before it can be masked.
-          req = json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}
-          path = ".github/cloud-requests/sign-ipa.json"
-          if not req.get("url") and os.path.exists(path):
-              req = json.load(open(path))
-          url = str(req.get("url") or "").strip()
-          slug = str(req.get("slug") or "x").strip()
-          title = str(req.get("title") or slug).strip()
-          note = str(req.get("note") or "")
-          if not url:
-              raise SystemExit("::error title=Sign IPA::No IPA link in the request.")
-          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", slug) or slug == "apollo":
-              raise SystemExit("::error title=Sign IPA::slug must be lowercase letters, digits or dashes, and not 'apollo' (Phone build's slot).")
-          print(f"::add-mask::{url}")
-          with open(os.environ["GITHUB_ENV"], "a") as env:
-              for key, value in (("SIGN_URL", url), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160])):
-                  value = value.replace("\n", " ").replace("\r", " ")
-                  env.write(f"{key}={value}\n")
-          print(f"Slot {slug}, title {title[:40]!r}.")
-          PY
-
-      - name: Download the IPA
-        run: python3 scripts/cloud/fetch_ipa.py --url "$SIGN_URL" --out "$RUNNER_TEMP/unsigned/unsigned.ipa"
-
       - name: Install 1Password CLI and Python crypto
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -110,10 +85,64 @@ jobs:
           "$RUNNER_TEMP/cloud-venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
           echo "$RUNNER_TEMP/cloud-venv/bin" >> "$GITHUB_PATH"
 
+      - name: Read the request
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, re, subprocess, sys
+          # Inputs come from the event payload, not env: an env value shows in
+          # the public log's step header before it can be masked.
+          req = json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("inputs") or {}
+          path = ".github/cloud-requests/sign-ipa.json"
+          if not req.get("url") and os.path.exists(path):
+              req = {**json.load(open(path)), **{k: v for k, v in req.items() if v}}
+          url = str(req.get("url") or "").strip()
+          sealed = str(req.get("url_sealed") or "").strip()
+          slug = str(req.get("slug") or "x").strip()
+          title = str(req.get("title") or slug).strip()
+          note = str(req.get("note") or "")
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", slug) or slug == "apollo":
+              sys.exit("::error title=Sign IPA::slug must be lowercase letters, digits or dashes, and not 'apollo' (Phone build's slot).")
+          link = os.path.join(os.environ["RUNNER_TEMP"], "sign-ipa-link.txt")
+          if sealed:
+              rc = subprocess.run([sys.executable, "scripts/cloud/sealed_link.py", "open", "--sealed", sealed, "--out", link]).returncode
+              if rc:
+                  sys.exit(rc)
+          elif url:
+              print(f"::add-mask::{url}", flush=True)
+              with open(link, "w") as handle:
+                  handle.write(url)
+          mode = "sign" if (sealed or url) else "key"
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              for key, value in (("SIGN_MODE", mode), ("SIGN_SLUG", slug), ("SIGN_TITLE", title[:40]), ("SIGN_NOTE", note[:160])):
+                  env.write(f"{key}={value.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
+          print(f"Mode {mode}, slot {slug}, title {title[:40]!r}.")
+          PY
+
+      - name: Show the public key for sealing a link
+        if: env.SIGN_MODE == 'key'
+        run: |
+          set -euo pipefail
+          KEY="$(python scripts/cloud/sealed_link.py pubkey | tail -1)"
+          echo "::notice title=Sign IPA public key::$KEY"
+          {
+            echo "## Sign IPA public key"
+            echo
+            echo "No link in the request, so nothing was signed. Seal the IPA link with this key and put the result in \`url_sealed\`:"
+            echo
+            echo "\`$KEY\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download the IPA
+        if: env.SIGN_MODE == 'sign'
+        run: python3 scripts/cloud/fetch_ipa.py --url-file "$RUNNER_TEMP/sign-ipa-link.txt" --out "$RUNNER_TEMP/unsigned/unsigned.ipa"
+
       - name: Get the cloud certificate and profile
+        if: env.SIGN_MODE == 'sign'
         run: python scripts/cloud/asc_signing.py prepare --ipa "$RUNNER_TEMP/unsigned/unsigned.ipa" --out-dir "$RUNNER_TEMP/signing"
 
       - name: Sign the IPA
+        if: env.SIGN_MODE == 'sign'
         run: |
           set -euo pipefail
           S="$RUNNER_TEMP/signing"
@@ -142,6 +171,7 @@ jobs:
           rm -f "$RUNNER_TEMP/unsigned/unsigned.ipa"
 
       - name: Publish to the install page
+        if: env.SIGN_MODE == 'sign'
         run: |
           python scripts/cloud/apollo_ota.py publish \
             --ipa "$RUNNER_TEMP/signed.ipa" \
@@ -151,6 +181,7 @@ jobs:
             --url-file "$RUNNER_TEMP/install-url.txt"
 
       - name: Summary
+        if: env.SIGN_MODE == 'sign'
         run: |
           set -euo pipefail
           URL="$(cat "$RUNNER_TEMP/install-url.txt")"
@@ -171,4 +202,4 @@ jobs:
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/apollo-cloud.keychain-db" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/wwdr.cer" "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed.ipa"
+          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/wwdr.cer" "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed.ipa" "$RUNNER_TEMP/sign-ipa-link.txt"

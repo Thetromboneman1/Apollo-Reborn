@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Download an IPA for the "Sign IPA" workflow and check that it is one.
 
-    python3 scripts/cloud/fetch_ipa.py --url <link> --out unsigned.ipa
+    python3 scripts/cloud/fetch_ipa.py --url-file link.txt --out unsigned.ipa
 
 Accepts a direct https link or a Google Drive share link
 (https://drive.google.com/file/d/<id>/view?...), which must be shared as
@@ -64,11 +64,14 @@ def fetch(url: str, out: Path, opener=urllib.request.urlopen) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--url", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--url")
+    source.add_argument("--url-file", help="file holding the link (keeps it off the command line)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     try:
-        fetch(args.url, Path(args.out))
+        url = args.url if args.url else Path(args.url_file).read_text().strip()
+        fetch(url, Path(args.out))
     except FetchError as error:
         print(f"::error title=Download IPA::{error}", flush=True)
         return 2
