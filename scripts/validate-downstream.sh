@@ -19,7 +19,9 @@ python3 -m py_compile \
   "$ROOT/scripts/validate_release_inputs.py" \
   "$ROOT/scripts/cloud/asc_signing.py" \
   "$ROOT/scripts/cloud/apollo_ota.py" \
-  "$ROOT/scripts/cloud/check_setup.py"
+  "$ROOT/scripts/cloud/check_setup.py" \
+  "$ROOT/scripts/cloud/fetch_ipa.py" \
+  "$ROOT/scripts/cloud/sealed_link.py"
 
 bash -n \
   "$ROOT/build-ipa.sh" \
@@ -38,6 +40,8 @@ python3 "$ROOT/tests/upstream_batch_preservation_test.py"
 python3 "$ROOT/tests/pr_ipa_authorization_test.py"
 python3 "$ROOT/tests/cloud_signing_test.py"
 python3 "$ROOT/tests/apollo_ota_publish_test.py"
+python3 "$ROOT/tests/fetch_ipa_test.py"
+python3 "$ROOT/tests/sealed_link_test.py"
 if command -v node >/dev/null 2>&1; then node "$ROOT/tests/apollo_ota_worker_test.mjs"; fi
 bash "$ROOT/tests/verify_base_ipa_test.sh"
 python3 "$ROOT/tests/integration_review_regression_test.py"
