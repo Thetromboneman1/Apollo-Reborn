@@ -174,7 +174,7 @@ class PublishTests(unittest.TestCase):
         bindings = {b["name"]: b for b in metadata["bindings"]}
         self.assertEqual(bindings["TOKEN_SHA"]["text"], hashlib.sha256(state["upload_token"].encode()).hexdigest())
         self.assertEqual(bindings["TOKEN_SHA"]["type"], "secret_text")
-        self.assertEqual(bindings["APPS"]["text"], "apollo,x")
+        self.assertEqual(bindings["APPS"]["text"], "apollo")
         self.assertEqual((bindings["AUD"]["text"], bindings["TEAM"]["text"], bindings["KV"]["namespace_id"]),
                          ("apolloaud", "https://corn.cloudflareaccess.com", "kv1"))
         self.assertEqual(sorted(cf.uploads), ["chunk/42-abc1234/0", "chunk/42-abc1234/1", "chunk/42-abc1234/2", "meta"])
@@ -184,14 +184,13 @@ class PublishTests(unittest.TestCase):
 
     def test_another_slot_publishes_beside_apollo_under_its_own_title(self):
         cf = FakeCloudflare()
-        code, _ = self.run_publish(cf, self.token_op(), size=1024, extra=["--slug", "x", "--title", "X"])
+        code, _ = self.run_publish(cf, self.token_op(), size=1024, extra=["--slug", "tv", "--title", "TV"])
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(cf.uploads), ["x:chunk/42-abc1234/0", "x:meta"])
-        self.assertEqual(json.loads(cf.uploads["x:meta"])["title"], "X")
+        self.assertEqual(sorted(cf.uploads), ["tv:chunk/42-abc1234/0", "tv:meta"])
+        self.assertEqual(json.loads(cf.uploads["tv:meta"])["title"], "TV")
         deploy = next(d for m, p, d in cf.calls if m == "PUT")
         metadata = json.loads(deploy.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
-        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "apollo,x")
-        self.assertEqual(ota.app_slots("tv"), "apollo,x,tv")
+        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "apollo,tv")
         with self.assertRaises(SystemExit):
             ota.main(["publish", "--ipa", "a.ipa", "--build-id", "1", "--slug", "../apollo"])
 
@@ -234,25 +233,6 @@ class PublishTests(unittest.TestCase):
     def test_a_download_that_differs_from_the_signed_ipa_fails_the_publish(self):
         cf = FakeCloudflare(corrupt_download=True)
         self.assertEqual(self.run_publish(cf, self.token_op(), size=1024)[0], 2)
-
-    def test_its_own_worker_gets_its_own_page_namespace_and_state(self):
-        cf, op = FakeCloudflare(), self.token_op()
-        code, url = self.run_publish(cf, op, size=1024, extra=["--worker", "x-install-ota", "--slug", "x",
-                                                                "--title", "X"])
-        self.assertEqual(code, 0)
-        self.assertEqual(url, "https://x-install-ota.corn.workers.dev/install")
-        self.assertIn("Apollo OTA (x-install-ota)", op.items)
-        self.assertNotIn("Apollo OTA", op.items)
-        self.assertEqual(cf.access_created["domain"], "x-install-ota.corn.workers.dev/install")
-        self.assertEqual(set(cf.scripts), {"x-install-ota"})
-        created = next(json.loads(d) for m, p, d in cf.calls if m == "POST" and p.endswith("/kv/namespaces"))
-        self.assertEqual(created["title"], "x-install-ota")
-        deploy = next(d for m, p, d in cf.calls if m == "PUT" and "/workers/scripts/" in p)
-        metadata = json.loads(deploy.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
-        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "x")
-        for bad in ("x-ota", "facebook-ota", "x-install", "../a-ota"):
-            with self.assertRaises(SystemExit):
-                ota.main(["publish", "--ipa", "a.ipa", "--build-id", "1", "--worker", bad])
 
     def test_without_an_existing_ota_access_app_it_stops_instead_of_guessing(self):
         cf = FakeCloudflare(with_template=False)

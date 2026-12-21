@@ -2,13 +2,9 @@
 """Deploy the apollo-ota install worker and publish a signed IPA to it.
 
     python3 scripts/cloud/apollo_ota.py publish --ipa Apollo-signed.ipa --note "..."
-    python3 scripts/cloud/apollo_ota.py publish --ipa X-signed.ipa --slug x --title X ...
-    python3 scripts/cloud/apollo_ota.py publish --ipa X-signed.ipa --worker x-install-ota --slug x ...
 
 The page has one slot per app (--slug): publishing replaces only that slot's
-build, so an Apollo build and a signed IPA from the "Sign IPA" workflow sit
-side by side. --worker puts the build on its own install worker instead (its
-own page, KV namespace, upload token and 1Password state item).
+build.
 
 After uploading, the publish downloads the build back through the install
 link, the way an iPhone does (manifest, then the whole IPA), and fails unless
@@ -53,7 +49,7 @@ WORKER = "apollo-ota"
 SLUG = "apollo"
 # Every slot the deployed worker serves. A publish to another slug adds it for
 # that deploy only, so list long-lived slots here.
-APP_SLOTS = ("apollo", "x")
+APP_SLOTS = ("apollo",)
 TOKEN_ITEM = "Cloudflare API Token"
 STATE_ITEM = "Apollo OTA"
 CHUNK = 20 * 1024 * 1024
@@ -150,12 +146,8 @@ def pick_account(cf: Cloudflare) -> str:
     return accounts[0]["id"]
 
 
-def state_item(worker: str = WORKER) -> str:
-    return STATE_ITEM if worker == WORKER else f"{STATE_ITEM} ({worker})"
-
-
-def ensure_state(cf: Cloudflare, account: str, vault: Vault, worker: str = WORKER) -> dict:
-    item = vault.get(state_item(worker))
+def ensure_state(cf: Cloudflare, account: str, vault: Vault) -> dict:
+    item = vault.get(STATE_ITEM)
     state = {
         "upload_token": field_value(item, "upload_token") if item else None,
         "kv_namespace_id": field_value(item, "kv_namespace_id") if item else None,
@@ -170,23 +162,23 @@ def ensure_state(cf: Cloudflare, account: str, vault: Vault, worker: str = WORKE
             state["kv_namespace_id"] = None
     if not state["kv_namespace_id"]:
         spaces = cf.call("GET", f"/accounts/{account}/storage/kv/namespaces?per_page=100") or []
-        match = next((s for s in spaces if s.get("title") == worker), None)
+        match = next((s for s in spaces if s.get("title") == WORKER), None)
         if not match:
-            log(f"OTA: creating the {worker} KV namespace.")
-            match = cf.call("POST", f"/accounts/{account}/storage/kv/namespaces", {"title": worker})
+            log("OTA: creating the apollo-ota KV namespace.")
+            match = cf.call("POST", f"/accounts/{account}/storage/kv/namespaces", {"title": WORKER})
         state["kv_namespace_id"] = match["id"]
         changed = True
     if changed:
-        vault.save(state_item(worker), state, item)
+        vault.save(STATE_ITEM, state, item)
     return state
 
 
-def worker_host(cf: Cloudflare, account: str, worker: str = WORKER) -> str:
+def worker_host(cf: Cloudflare, account: str) -> str:
     sub = (cf.call("GET", f"/accounts/{account}/workers/subdomain") or {}).get("subdomain")
     if not sub:
         raise SetupError("Your Cloudflare account has no workers.dev subdomain yet. Open Workers & Pages in the "
                          "Cloudflare dashboard once to pick one, then rerun.")
-    return f"{worker}.{sub}.workers.dev"
+    return f"{WORKER}.{sub}.workers.dev"
 
 
 def _sign_in_policies(cf: Cloudflare, account: str, app: dict) -> list[dict]:
@@ -213,7 +205,7 @@ def _copy_policies(policies: list[dict]) -> list[dict]:
     return copied
 
 
-def ensure_access(cf: Cloudflare, account: str, host: str, worker: str = WORKER) -> tuple[str, str]:
+def ensure_access(cf: Cloudflare, account: str, host: str) -> tuple[str, str]:
     org = cf.call("GET", f"/accounts/{account}/access/organizations") or {}
     auth_domain = org.get("auth_domain")
     if not auth_domain:
@@ -241,7 +233,7 @@ def ensure_access(cf: Cloudflare, account: str, host: str, worker: str = WORKER)
         raise SetupError("No existing *-ota Access app with a sign-in (Allow) rule to copy. Create an Access app for "
                          f"{domain} in Zero Trust with an Allow rule for your email, then rerun.")
     copied = _copy_policies(policies)
-    body = {"name": "Apollo install" if worker == WORKER else f"{worker} install", "domain": domain, "type": "self_hosted",
+    body = {"name": "Apollo install", "domain": domain, "type": "self_hosted",
             "session_duration": "720h", "app_launcher_visible": False, "policies": copied}
     if mine:
         log(f"OTA: {domain} let people through without signing in; copying {len(copied)} sign-in rule(s) "
@@ -253,19 +245,18 @@ def ensure_access(cf: Cloudflare, account: str, host: str, worker: str = WORKER)
     return team, created["aud"]
 
 
-def app_slots(slug: str, worker: str = WORKER) -> str:
-    return ",".join(dict.fromkeys([*APP_SLOTS, slug])) if worker == WORKER else slug
+def app_slots(slug: str) -> str:
+    return ",".join(dict.fromkeys([*APP_SLOTS, slug]))
 
 
-def deploy(cf: Cloudflare, account: str, state: dict, team: str, aud: str, slug: str = SLUG,
-           worker: str = WORKER) -> None:
+def deploy(cf: Cloudflare, account: str, state: dict, team: str, aud: str, slug: str = SLUG) -> None:
     boundary = "----apollo" + uuid.uuid4().hex
     metadata = {
         "main_module": "worker.js",
         "compatibility_date": "2026-12-01",
         "bindings": [
             {"type": "kv_namespace", "name": "KV", "namespace_id": state["kv_namespace_id"]},
-            {"type": "plain_text", "name": "APPS", "text": app_slots(slug, worker)},
+            {"type": "plain_text", "name": "APPS", "text": app_slots(slug)},
             {"type": "plain_text", "name": "TEAM", "text": team},
             {"type": "plain_text", "name": "AUD", "text": aud},
             {"type": "secret_text", "name": "TOKEN_SHA",
@@ -279,11 +270,11 @@ def deploy(cf: Cloudflare, account: str, state: dict, team: str, aud: str, slug:
          "Content-Type: application/javascript+module\r\n\r\n").encode() + WORKER_JS.read_bytes() + b"\r\n",
         f"--{boundary}--\r\n".encode(),
     ]
-    cf.call("PUT", f"/accounts/{account}/workers/scripts/{worker}", raw=b"".join(parts),
+    cf.call("PUT", f"/accounts/{account}/workers/scripts/{WORKER}", raw=b"".join(parts),
             content_type=f"multipart/form-data; boundary={boundary}")
-    cf.call("POST", f"/accounts/{account}/workers/scripts/{worker}/subdomain",
+    cf.call("POST", f"/accounts/{account}/workers/scripts/{WORKER}/subdomain",
             {"enabled": True, "previews_enabled": False})
-    log(f"OTA: worker {worker} deployed.")
+    log("OTA: worker deployed.")
 
 
 def put(url: str, token: str, data: bytes, opener: Callable[..., Any] = urllib.request.urlopen) -> None:
@@ -383,10 +374,10 @@ def publish(args: argparse.Namespace) -> int:
     vault = Vault(args.vault)
     cf = Cloudflare(load_token(vault))
     account = pick_account(cf)
-    state = ensure_state(cf, account, vault, args.worker)
-    host = worker_host(cf, account, args.worker)
-    team, aud = ensure_access(cf, account, host, args.worker)
-    deploy(cf, account, state, team, aud, args.slug, args.worker)
+    state = ensure_state(cf, account, vault)
+    host = worker_host(cf, account)
+    team, aud = ensure_access(cf, account, host)
+    deploy(cf, account, state, team, aud, args.slug)
     upload(host, state["upload_token"], Path(args.ipa), args.note, args.build_id, args.slug, args.title)
     verify_install(cf, account, state, host, args.slug, Path(args.ipa), cf._open)
     url = f"https://{host}/install"
@@ -402,14 +393,6 @@ def slug_arg(value: str) -> str:
     return value
 
 
-def worker_arg(value: str) -> str:
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}-ota", value):
-        raise argparse.ArgumentTypeError("use lowercase letters, digits or dashes, ending in -ota")
-    if value in ("x-ota", "facebook-ota", "rxtiktok-ota"):
-        raise argparse.ArgumentTypeError(f"{value} is another install page's worker")
-    return value
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -421,8 +404,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--url-file")
     p.add_argument("--slug", default=SLUG, type=slug_arg, help="install page slot (default: apollo)")
     p.add_argument("--title", default="Apollo", help="name shown on the install page")
-    p.add_argument("--worker", default=WORKER, type=worker_arg,
-                   help="install worker to publish to (default: apollo-ota); a name ending in -ota")
     args = parser.parse_args(argv)
     try:
         return publish(args)

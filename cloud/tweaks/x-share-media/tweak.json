@@ -1,6 +1,0 @@
-{
-  "dylib": "XShareMedia.dylib",
-  "sources": ["XShareMedia.m"],
-  "frameworks": ["Foundation", "UIKit", "LinkPresentation"],
-  "min_ios": "15.0"
-}
