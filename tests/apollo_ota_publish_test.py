@@ -135,7 +135,7 @@ class PublishTests(unittest.TestCase):
         bindings = {b["name"]: b for b in metadata["bindings"]}
         self.assertEqual(bindings["TOKEN_SHA"]["text"], hashlib.sha256(state["upload_token"].encode()).hexdigest())
         self.assertEqual(bindings["TOKEN_SHA"]["type"], "secret_text")
-        self.assertEqual(bindings["APPS"]["text"], "apollo,x")
+        self.assertEqual(bindings["APPS"]["text"], "apollo")
         self.assertEqual((bindings["AUD"]["text"], bindings["TEAM"]["text"], bindings["KV"]["namespace_id"]),
                          ("apolloaud", "https://corn.cloudflareaccess.com", "kv1"))
         self.assertEqual(sorted(cf.uploads), ["chunk/42-abc1234/0", "chunk/42-abc1234/1", "chunk/42-abc1234/2", "meta"])
@@ -145,14 +145,13 @@ class PublishTests(unittest.TestCase):
 
     def test_another_slot_publishes_beside_apollo_under_its_own_title(self):
         cf = FakeCloudflare()
-        code, _ = self.run_publish(cf, self.token_op(), size=1024, extra=["--slug", "x", "--title", "X"])
+        code, _ = self.run_publish(cf, self.token_op(), size=1024, extra=["--slug", "tv", "--title", "TV"])
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(cf.uploads), ["x:chunk/42-abc1234/0", "x:meta"])
-        self.assertEqual(json.loads(cf.uploads["x:meta"])["title"], "X")
+        self.assertEqual(sorted(cf.uploads), ["tv:chunk/42-abc1234/0", "tv:meta"])
+        self.assertEqual(json.loads(cf.uploads["tv:meta"])["title"], "TV")
         deploy = next(d for m, p, d in cf.calls if m == "PUT")
         metadata = json.loads(deploy.split(b"\r\n\r\n", 1)[1].split(b"\r\n", 1)[0])
-        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "apollo,x")
-        self.assertEqual(ota.app_slots("tv"), "apollo,x,tv")
+        self.assertEqual({b["name"]: b for b in metadata["bindings"]}["APPS"]["text"], "apollo,tv")
         with self.assertRaises(SystemExit):
             ota.main(["publish", "--ipa", "a.ipa", "--build-id", "1", "--slug", "../apollo"])
 
