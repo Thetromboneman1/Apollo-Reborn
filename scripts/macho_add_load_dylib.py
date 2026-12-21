@@ -8,6 +8,9 @@ padding between the end of its load commands and its first section, so a new
 LC_LOAD_DYLIB fits with no section shifting and no change in file/slice size.
 
 Safety properties:
+  * the new command goes before LC_CODE_SIGNATURE, which stays the last load
+    command: iOS rejects an install (silently, for over-the-air installs) when
+    a load command follows the code signature, even after re-signing
   * idempotent -- no-op if the dylib path is already a load command
   * hard-asserts there is room before writing (never produces a corrupt binary)
   * supports thin (arm64) and fat binaries (patches the arm64 slice in place)
@@ -28,6 +31,7 @@ LC_LOAD_WEAK_DYLIB = 0x80000018
 LC_REEXPORT_DYLIB = 0x8000001F
 LC_LOAD_UPWARD_DYLIB = 0x80000023
 LC_SEGMENT_64 = 0x19
+LC_CODE_SIGNATURE = 0x1D
 
 DYLIB_CMDS = {LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB, LC_LOAD_UPWARD_DYLIB}
 CPU_TYPE_ARM64 = 0x0100000C
@@ -49,10 +53,13 @@ def patch_thin(buf, base, name):
 
     off = lc_start
     min_sect_off = None
+    sig_cmd = None  # (offset, size) of LC_CODE_SIGNATURE
     for _ in range(ncmds):
         cmd, cmdsize = struct.unpack_from('<II', buf, off)
         if cmdsize < 8:
             raise SystemExit("corrupt load command (cmdsize=%d)" % cmdsize)
+        if cmd == LC_CODE_SIGNATURE:
+            sig_cmd = (off, cmdsize)
         if cmd in DYLIB_CMDS:
             name_off = struct.unpack_from('<I', buf, off + 8)[0]
             existing = bytes(buf[off + name_off:off + cmdsize]).split(b'\x00', 1)[0]
@@ -86,8 +93,15 @@ def patch_thin(buf, base, name):
     if need > have:
         raise SystemExit("not enough header slack: need %d, have %d" % (need, have))
 
-    write_at = lc_start + sizeofcmds
-    buf[write_at:write_at + cmdsize] = new_cmd
+    end = lc_start + sizeofcmds
+    if sig_cmd is None:
+        buf[end:end + cmdsize] = new_cmd
+    else:
+        # Keep LC_CODE_SIGNATURE last: take it out, add ours, put it back after.
+        sig_off, sig_size = sig_cmd
+        sig = bytes(buf[sig_off:sig_off + sig_size])
+        rest = bytes(buf[lc_start:sig_off]) + bytes(buf[sig_off + sig_size:end])
+        buf[lc_start:end + cmdsize] = rest + new_cmd + sig
     struct.pack_into('<II', buf, base + 16, ncmds + 1, sizeofcmds + cmdsize)
     return 'added'
 
