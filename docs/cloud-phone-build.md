@@ -148,7 +148,10 @@ request file carries the link encrypted with its public half
   Every X build (`com.atebits.Tweetie2`) always gets `x-share-media`: post
   links X shares or copies become `d.fixupx.com` links, so Messages shows only
   the picture or video, not x.com's "Name (@handle) / N likes · N replies"
-  caption and X's own link card.
+  caption and X's own link card. It also always gets `x-video-hold-download`:
+  pressing and holding a video (full screen or in the timeline) opens
+  NeoFreeBird's download menu, as its ••• menu does, in place of X's
+  fast-forward; if the post can't be found X's own behaviour runs.
 - The IPA keeps its bundle ID. iOS won't install it over an App Store copy of
   the same app (a different team signed that one): delete the App Store app
   first. Entitlements come from the wildcard profile, so app groups, push

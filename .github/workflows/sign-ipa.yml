@@ -141,7 +141,7 @@ jobs:
 
       - name: Build and inject tweaks
         if: env.SIGN_MODE == 'sign'
-        # cloud/tweaks/auto.json: tweaks an app always gets (X: x-share-media),
+        # cloud/tweaks/auto.json: tweaks an app always gets (X: x-share-media, x-video-hold-download),
         # plus any "tweaks" named in the request.
         run: python3 scripts/cloud/add_tweaks.py --ipa "$RUNNER_TEMP/unsigned/unsigned.ipa" --tweaks "$SIGN_TWEAKS" --list-file "$RUNNER_TEMP/tweaks.txt"
 
