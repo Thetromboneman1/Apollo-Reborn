@@ -78,6 +78,8 @@
 #import "settings/ApolloBackupDocument.h"
 #import "settings/ApolloAutomaticBackup.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
+#import "settings/ApolloLanguageViewController.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloLocalBackupsViewController.h"
 #import "settings/ApolloICloudBackupStore.h"
 #import "settings/ApolloICloudBackupsViewController.h"
@@ -1374,9 +1376,18 @@ typedef NS_ENUM(NSInteger, Tag) {
         }];
     apiKeys.iconSystemName = @"key.fill";
     apiKeys.iconTileColor = [UIColor systemGrayColor];
+    ApolloSettingsRow *language =
+        [self hubDisclosureRowWithID:@"setup.language"
+                               title:@"Language"
+                            subtitle:^NSString * { return ApolloAppLanguageNativeName(ApolloAppLanguage()); }
+                                push:^UIViewController * {
+            return [[ApolloLanguageViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    language.iconSystemName = @"globe";
+    language.iconTileColor = UIColor.systemBlueColor;
     return [ApolloSettingsSection sectionWithTitle:@"Setup"
                                             footer:@"Your Reddit sign-in credentials, plus optional Imgur, Giphy and Image Chest keys for uploads and GIFs, and a Kagi Session Link for searching Reddit with Kagi."
-                                              rows:@[ assistant, apiKeys ]];
+                                              rows:@[ assistant, apiKeys, language ]];
 }
 
 - (ApolloSettingsSection *)buildFeaturesSection {
@@ -2170,9 +2181,9 @@ typedef NS_ENUM(NSInteger, Tag) {
 
 // The "Open in App" screen now lives in native General → Open Links — see
 // ApolloSettingsNativeInjections.xm. Besides the Bluesky / GitHub / Steam
-// toggles it mirrors Apollo's own YouTube switch and "Open Links in" browser
-// picker against their native keys; the native General → Other rows are
-// hidden (registration in the same file).
+// toggles it has the YouTube choice and mirrors Apollo's own "Open Links in"
+// browser picker, against their native keys; the native General → Other rows
+// are hidden (registration in the same file).
 
 // Compact state shown below the Info Row disclosure. This is derived from the
 // same globals as the destination form, so returning from that screen only
@@ -2745,8 +2756,11 @@ typedef NS_ENUM(NSInteger, Tag) {
     };
 
     NSString *displayNavigationFooter =
-    @"Spelling applies to screens as they open; reopen Apollo to update everything. True Black Keyboard paints the keyboard background pure black in the chosen appearance and takes effect the next time the keyboard appears. Return Button puts an arrow beside Back after a status bar tap scrolls to the top; tap it, the navigation bar, or the status bar again to go back to where you were. Multi-Column Layout is an experimental, restart-applied option on supported iPad and expanded iOS 27 windows.";
+    @"True Black Keyboard paints the keyboard background pure black in the chosen appearance and takes effect the next time the keyboard appears. Return Button puts an arrow beside Back after a status bar tap scrolls to the top; tap it, the navigation bar, or the status bar again to go back to where you were. Multi-Column Layout is an experimental, restart-applied option on supported iPad and expanded iOS 27 windows.";
 
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        displayNavigationFooter = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:displayNavigationFooter];
+    }
     if (IsLiquidGlass()) {
         displayNavigationFooter = [displayNavigationFooter stringByAppendingString:
             @"\n\nIn Liquid Glass, navigation titles stay centered unless expanded actions need room. Collapse Navigation Actions hides the actions behind an ellipsis until tapped; scrolling collapses them again. With it off, actions stay expanded. Center Title Between Buttons centers the title in the space between the back button and actions. Both options default to off. Header Style: Soft is the iOS 26 default; Hard is the iOS 27 default. Hidden removes the header edge effect entirely."];
@@ -2813,6 +2827,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     NSArray<NSString *> *trueBlackTitles = @[ @"Off", @"Dark Mode Only", @"Light Mode Only", @"Always" ];
     ApolloSettingsRow *trueBlackKeyboard =

@@ -7,10 +7,8 @@
 // sheet gets it, and the sheet itself is shown once per version, so each user
 // sees it once. Delete this file, ApolloWhatsNewSnow.m, the Makefile line and
 // the calls in ApolloWhatsNew.xm once 4.2.0 is no longer the current release.
-// The 4.2.1 Christmas sheet (ApolloWhatsNewChristmas) snows too, using the
-// snowfall and the snow caps from here, so keep this file until that one goes.
 // Keep ApolloSnow, which draws the snow here and for Holiday Snow.
-// The 4.2.1 and 4.2.2 Christmas sheets (ApolloWhatsNewChristmas) snow too, using the
+// The 4.2.1 and 4.3.0 Christmas sheets (ApolloWhatsNewChristmas) snow too, using the
 // snowfall and the snow caps from here, so keep this file until that one goes.
 //
 // Same shape as ApolloWhatsNewHalloween (3.9.0 / 4.0.1): no hooks, settings or

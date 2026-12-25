@@ -343,6 +343,7 @@ fi
 # Refresh document registration even for a cached simulator shell, then sign
 # once after every cached-bundle mutation above has finished.
 python3 scripts/register-backup-document.py "$APP_DIR"
+bash -c 'source scripts/modules/declare-languages.sh && declare_languages_in_app "$1"' _ "$APP_DIR"
 codesign -f -s - "$APP_DIR" >/dev/null 2>&1
 
 # Stage the tweak's resource bundle inside the app so ApolloBundledResourcePath()

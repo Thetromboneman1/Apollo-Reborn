@@ -240,6 +240,9 @@ static NSString *const UDKeyOpenLinksInSteamApp = @"OpenLinksInSteamApp";
 // be gathered in one place and hidden from Apollo's own General settings. We
 // read/write the same key Apollo uses, so the two stay in sync.
 static NSString *const UDKeyOpenVideosInYouTubeApp = @"OpenVideosInYouTubeApp";
+// What plays a YouTube video while the switch above is off (ApolloYouTubeOpenMode:
+// 0 or missing = classic player, 1 = in the post, 2 = off, an ordinary link).
+static NSString *const UDKeyYouTubePlayer = @"ApolloYouTubePlayer";
 // Apollo NATIVE key backing its "Open Links in" browser picker (String token;
 // missing = the in-app default). Verified tokens, recovered by driving the
 // native picker in the sim and reading back the persisted value:
@@ -443,6 +446,9 @@ static NSString *const UDKeyIPadLayoutWelcomeSeen = @"IPadLayoutWelcomeSeen";
 static NSString *const UDKeyTrueBlackKeyboardMode = @"TrueBlackKeyboardMode";
 // Spelling of interface text: 0 American (default, Apollo's own), 1 British. See ApolloSpelling.xm.
 static NSString *const UDKeySpellingStyle = @"SpellingStyle";
+// Language of the app's own text: absent follows the iPhone, otherwise a language code ("en",
+// "zh-Hans", "ca"). Latched at launch; see localization/ApolloAppLanguage.h.
+static NSString *const UDKeyAppLanguage = @"ApolloAppLanguage";
 // Settings icons: 0 = System, 1 = Light (default), 2 = Dark.
 static NSString *const UDKeySettingsIconAppearance = @"SettingsIconAppearance";
 // Glass builds only. Default ON. Applied once before UIKit/Logos startup;

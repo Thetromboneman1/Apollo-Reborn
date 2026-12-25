@@ -79,9 +79,15 @@ KSCRASH_FILES := \
 # ApolloHolidayButtons.xm and ApolloHolidayEffects.xm must stay before
 # ApolloThemeRuntime.xm and ApolloFlairColors.xm: those modules' ASImageNode and
 # flair hooks are outermost and step aside for the holiday art.
+# ApolloAppLanguageReading.m must stay the last source with hooks (added below).
 ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloOfflineSessionHook.xm \
     $(SRC_DIR)/ApolloClasses.m \
+    $(SRC_DIR)/localization/ApolloUICatalog.m \
+    $(SRC_DIR)/localization/ApolloAppLanguage.m \
+    $(SRC_DIR)/localization/ApolloAppLanguageHooks.xm \
+    $(SRC_DIR)/localization/ApolloAppLanguageDownload.m \
+    $(SRC_DIR)/settings/ApolloLanguageViewController.m \
     $(SRC_DIR)/ApolloFoundationModels.swift \
     $(SRC_DIR)/ApolloAISummary.xm \
     $(SRC_DIR)/ApolloAICloudBridge.m \
@@ -412,6 +418,9 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloYouTubeCaptions.xm \
     $(SRC_DIR)/ApolloYouTubeEmbedOrigin.xm \
     $(SRC_DIR)/ApolloYouTubePiP.xm \
+    $(SRC_DIR)/ApolloYouTubeFullscreen.xm \
+    $(SRC_DIR)/ApolloYouTubeInPost.xm \
+    $(SRC_DIR)/ApolloYouTubeLinks.m \
     $(SRC_DIR)/ApolloPictureInPicture.xm \
     $(SRC_DIR)/ApolloPiPPolicy.m \
     $(SRC_DIR)/ApolloScrollToTop.xm \
@@ -698,6 +707,23 @@ ifeq ($(HOUSTON_SOURCES),)
 $(error No Houston sources in $(HOUSTON_DIR)/Sources/Houston; run git submodule update --init --recursive)
 endif
 ApolloReborn_FILES += $(HOUSTON_SOURCES)
+# Last, so its hooks are outermost: they tell the app's own reads of a text (the
+# English original) from iOS's (what is on screen) by their direct caller.
+ApolloReborn_FILES += $(SRC_DIR)/localization/ApolloAppLanguageReading.m
+
+# Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
+# project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its
+# environment (the workflows pass the MAL_CLIENT_ID secret, a maintainer exports
+# it) compiles it in, and MyAnimeList sign-in is one tap. A build without it
+# asks for a pasted Client ID in Settings instead. The notice below says which
+# one a build is, without printing the id. Theos keys object files on the
+# flags, so setting or clearing the variable rebuilds on its own.
+ifneq ($(strip $(APOLLO_MAL_CLIENT_ID)),)
+ApolloReborn_CFLAGS += -DAPOLLO_MAL_CLIENT_ID=$(strip $(APOLLO_MAL_CLIENT_ID))
+$(info [ApolloReborn] Anime Lookup: MyAnimeList client ID set, sign-in is one tap)
+else
+$(info [ApolloReborn] Anime Lookup: no APOLLO_MAL_CLIENT_ID, MyAnimeList sign-in asks for a pasted Client ID)
+endif
 
 # Anime Lookup: MyAnimeList asks that an API Client ID isn't published, so the
 # project's is not in the repo. A build with APOLLO_MAL_CLIENT_ID in its
