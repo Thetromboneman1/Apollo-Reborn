@@ -883,7 +883,8 @@ ifeq ($(THEOS_PACKAGE_SCHEME),rootless)
 else
 	@printf 'deb-rootful\n' > "$(STAGED_APOLLO_BUNDLE)/ARVariant.txt"
 endif
-	@rm $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/libflex.plist
+	@# Staged as libFLEX.plist; the lower-case name only matches on a Mac's disk.
+	@rm $(THEOS_STAGING_DIR)/Library/MobileSubstrate/DynamicLibraries/libFLEX.plist
 
 include $(THEOS_MAKE_PATH)/aggregate.mk
 include $(THEOS_MAKE_PATH)/tweak.mk

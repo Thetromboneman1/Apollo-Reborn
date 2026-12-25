@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""The part of Apple's PlistBuddy the packaging scripts use, for Linux.
+
+    PlistBuddy -c "Print|Set|Add|Delete :Key:Path [type] [value]" [-c ...] file.plist
+
+Keeps the file's format (binary or XML). Exits 1 if any command fails.
+"""
+import plistlib
+import sys
+
+
+class Failed(Exception):
+    pass
+
+
+def step(node, key):
+    if isinstance(node, dict):
+        if key not in node:
+            raise Failed(f'"{key}", Does Not Exist')
+        return node[key]
+    if isinstance(node, list):
+        if not key.isdigit() or int(key) >= len(node):
+            raise Failed(f'"{key}", Does Not Exist')
+        return node[int(key)]
+    raise Failed(f'"{key}", Does Not Exist')
+
+
+def walk(root, keys):
+    for key in keys:
+        root = step(root, key)
+    return root
+
+
+def show(value, indent=0):
+    pad = "    " * indent
+    if isinstance(value, dict):
+        body = "".join(f"{pad}    {k} = {show(v, indent + 1)}\n" for k, v in value.items())
+        return f"Dict {{\n{body}{pad}}}"
+    if isinstance(value, list):
+        return "Array {\n" + "".join(f"{pad}    {show(v, indent + 1)}\n" for v in value) + pad + "}"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def convert(kind, text):
+    if kind == "dict":
+        return {}
+    if kind == "array":
+        return []
+    if kind == "bool":
+        return text.strip().lower() in ("true", "yes", "1")
+    if kind == "integer":
+        return int(text)
+    if kind == "real":
+        return float(text)
+    if kind == "string":
+        return text
+    raise Failed(f"Unrecognized Type: {kind}")
+
+
+def run(root, command):
+    verb, _, rest = command.partition(" ")
+    path, _, value = rest.partition(" ")
+    if not path.startswith(":"):
+        raise Failed(f"Unsupported entry: {path!r}")
+    keys = path[1:].split(":") if path != ":" else []
+    verb = verb.lower()
+    if verb == "print":
+        print(show(walk(root, keys)))
+        return False
+    if not keys:
+        raise Failed("Cannot change the root")
+    parent, last = walk(root, keys[:-1]), keys[-1]
+    if verb == "add":
+        kind, _, text = value.partition(" ")
+        new = convert(kind, text)
+        if isinstance(parent, list):
+            if last == "":
+                parent.append(new)
+            elif last.isdigit():
+                parent.insert(int(last), new)
+            else:
+                raise Failed(f"Bad array index: {last}")
+        elif isinstance(parent, dict):
+            if last in parent:
+                raise Failed(f'"{path}" Entry Already Exists')
+            parent[last] = new
+        else:
+            raise Failed("Parent is not a container")
+        return True
+    old = step(parent, last)
+    index = int(last) if isinstance(parent, list) else last
+    if verb == "delete":
+        del parent[index]
+    elif verb == "set":
+        kinds = ((bool, "bool"), (int, "integer"), (float, "real"), (str, "string"))
+        kind = next((name for cls, name in kinds if isinstance(old, cls)), None)
+        if kind is None:
+            raise Failed(f"Cannot set {path}")
+        parent[index] = convert(kind, value)
+    else:
+        raise Failed(f"Unsupported command: {verb}")
+    return True
+
+
+def main():
+    args, commands, files = sys.argv[1:], [], []
+    while args:
+        arg = args.pop(0)
+        if arg == "-c":
+            commands.append(args.pop(0))
+        elif arg.startswith("-"):
+            sys.exit(f"PlistBuddy (Linux): unsupported option {arg}")
+        else:
+            files.append(arg)
+    if len(files) != 1 or not commands:
+        sys.exit("usage: PlistBuddy -c <command> [-c ...] <file.plist>")
+    with open(files[0], "rb") as handle:
+        raw = handle.read()
+    root = plistlib.loads(raw)
+    changed, status = False, 0
+    for command in commands:
+        try:
+            changed |= run(root, command)
+        except Failed as error:
+            print(f"{command.split(' ')[0]}: {error}", file=sys.stderr)
+            status = 1
+    if changed:
+        fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+        with open(files[0], "wb") as handle:
+            plistlib.dump(root, handle, fmt=fmt, sort_keys=False)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())

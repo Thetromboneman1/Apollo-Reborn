@@ -13,8 +13,8 @@ Mac. `setup.sh` (run as root, safe to repeat) installs:
   that compiles against the above;
 - Theos at `~/theos`, for `logos.pl` (some test runners preprocess `.xm`).
 
-There is no iOS SDK or Swift toolchain, so `make package`, IPAs and the
-simulator still need a Mac. GNUstep differs from Apple's Foundation in places:
+`setup.sh` installs no iOS SDK or Swift toolchain; for `make package` and IPAs
+see "Phone builds" below. The simulator still needs a Mac. GNUstep differs from Apple's Foundation in places:
 a test that passes here is a good sign, not proof. When a test fails only here,
 fill the gap in `compat/` rather than changing the test.
 
@@ -33,3 +33,24 @@ which pass in macOS CI:
 
 Because validate-downstream stops at its first failure, run single runners
 directly on Linux (`bash tests/run_offline_library_tests.sh`).
+
+## Phone builds
+
+`.github/workflows/phone-build.yml` builds the whole IPA on Linux. The same
+steps work in a cloud session:
+
+```bash
+export THEOS=~/theos-ios
+scripts/linux-host/setup-ios-toolchain.sh        # about 3 minutes, once
+make -j"$(nproc)" package FINALPACKAGE=1
+scripts/linux-host/build-widgets.sh
+scripts/linux-host/package-phone-ipa.sh base.ipa packages/*.deb out.ipa  # cyan on PATH
+```
+
+- `mactools/` has the few uses of `PlistBuddy`, `plutil` and `vtool` the
+  packaging scripts make.
+- `widget-resources/` holds what only Xcode can compile for the widgets
+  (`Assets.car`, `Info.plist`, App Intents metadata). `build-widgets.sh` stops
+  if their sources have changed; `widget_resource_inputs.py` says how to redo them.
+- The open-source linker takes Foundation's Swift symbols from Foundation, not
+  the iOS 14 and 15 overlay library, so these builds need iOS 16 or later.

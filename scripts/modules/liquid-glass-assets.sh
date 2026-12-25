@@ -42,7 +42,7 @@ _lg_load_alternate_icons() {
             echo "${id}__apollo_light"
             echo "${id}__apollo_dark"
         fi
-        ((i++))
+        i=$((i + 1)) # not ((i++)): that is a failure at 0, which newer bash under set -e stops on
     done
 }
 
