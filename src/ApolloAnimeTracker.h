@@ -59,7 +59,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeListStatus) {
 extern NSErrorDomain const ApolloAnimeTrackerErrorDomain;
 typedef NS_ERROR_ENUM(ApolloAnimeTrackerErrorDomain, ApolloAnimeTrackerError) {
     ApolloAnimeTrackerErrorNetwork = 1,     // no answer
-    ApolloAnimeTrackerErrorRateLimited,     // the tracker asked us to slow down
+    ApolloAnimeTrackerErrorBusy,            // it asked us to slow down, or is having trouble itself
     ApolloAnimeTrackerErrorBadResponse,     // an answer we can't read
     ApolloAnimeTrackerErrorNotSignedIn,     // adding to a list needs a sign-in
     ApolloAnimeTrackerErrorNotOnTracker,    // the entry has no page on that tracker
@@ -113,6 +113,10 @@ NSString *ApolloAnimeListStatusTitle(ApolloAnimeListStatus status, ApolloAnimeMe
 // AniList lookup says so itself; MyAnimeList is asked per entry
 // (+loadListStatusForMedia:…). Adding is only offered once this is YES, so a
 // tap never moves a series the user already finished back to "planning".
+// It is an answer about now, not a fact about the entry: a lookup answered
+// from the cache hands its entries back with this NO, and the lookup sheet
+// sets it back to NO when the user returns to it from somewhere the list
+// could have been changed.
 @property (nonatomic, assign) BOOL listStatusKnown;
 // 0…1: how well it answers what the post named; 1 for an entry reached by id.
 @property (nonatomic, assign) double matchScore;

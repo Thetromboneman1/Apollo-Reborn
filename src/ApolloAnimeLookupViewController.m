@@ -475,6 +475,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 @property (nonatomic, strong) ApolloAnimeDetection *detection;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, assign) BOOL searchEdited;   // the user has typed in it
 @property (nonatomic, strong) UISegmentedControl *kindControl;
 @property (nonatomic, assign) ApolloAnimeMediaKind kind;
 @property (nonatomic, assign) ApolloAnimeLookupState state;
@@ -495,10 +496,13 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 @property (nonatomic, assign) BOOL savingList;
 @property (nonatomic, assign) BOOL signingIn;
 // Entries whose place on the user's list is being read, or couldn't be.
-@property (nonatomic, strong) NSMutableSet<NSNumber *> *statusLoadingIDs;
-@property (nonatomic, strong) NSMutableSet<NSNumber *> *statusFailedIDs;
+@property (nonatomic, strong) NSHashTable<ApolloAnimeMedia *> *statusLoading;
+@property (nonatomic, strong) NSHashTable<ApolloAnimeMedia *> *statusFailed;
 // Entries whose page on the tracker this sheet has already asked for (Kitsu).
-@property (nonatomic, strong) NSMutableSet<NSNumber *> *pageAskedIDs;
+@property (nonatomic, strong) NSHashTable<ApolloAnimeMedia *> *pageAsked;
+// Something the sheet put up itself (the tracker's page in Apollo's browser)
+// has taken its place on screen.
+@property (nonatomic, assign) BOOL covered;
 @end
 
 @implementation ApolloAnimeLookupViewController
@@ -507,9 +511,9 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
     if ((self = [super initWithNibName:nil bundle:nil])) {
         _detection = detection ?: [ApolloAnimeDetection new];
         _results = @[];
-        _statusLoadingIDs = [NSMutableSet set];
-        _statusFailedIDs = [NSMutableSet set];
-        _pageAskedIDs = [NSMutableSet set];
+        _statusLoading = [NSHashTable weakObjectsHashTable];
+        _statusFailed = [NSHashTable weakObjectsHashTable];
+        _pageAsked = [NSHashTable weakObjectsHashTable];
         _assistRequestID = [NSString stringWithFormat:@"anime-title-%p", (void *)self];
         ApolloAnimeReference *reference = _detection.references.firstObject;
         _kind = reference.kind != ApolloAnimeMediaKindUnknown ? reference.kind : _detection.preferredKind;
@@ -553,12 +557,49 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 
     [self applyTheme];
     [self startLookup];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applicationWillEnterForeground:)
+                                                 name:UIApplicationWillEnterForegroundNotification object:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     // Nothing to look up: the sheet is a search box, so put the cursor in it.
     if (self.state == ApolloAnimeLookupStateIdle) [self.searchBar becomeFirstResponder];
+    // Back from under a page of its own. (Here and not in viewWillAppear: a
+    // swipe to close that page that is let go starts an appearance and takes
+    // it back, and the page is still up.)
+    if (self.covered) {
+        self.covered = NO;
+        [self listMayHaveChanged:@"the page over the sheet was closed"];
+    }
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    // Out of sight under a page of its own, as opposed to closing (or a fold,
+    // or a pull-down that was let go: nothing is presented over it then).
+    self.covered = self.presentedViewController != nil && !self.isBeingDismissed &&
+        !self.navigationController.isBeingDismissed;
+}
+
+- (void)applicationWillEnterForeground:(__unused NSNotification *)notification {
+    [self listMayHaveChanged:@"Apollo came back to the front"];
+}
+
+// "Open in …" sends the user to the tracker (its app, the phone's browser, or
+// its page in Apollo's browser) with this sheet still up, and that is where a
+// series gets marked watched. Back here, what the card says about the list is
+// from before: it reads it again, so Add is never offered for a series that
+// has since been put on a list.
+- (void)listMayHaveChanged:(NSString *)why {
+    // (While a save is out, its own answer is the newest word.)
+    if (self.state != ApolloAnimeLookupStateResults || self.savingList) return;
+    if (![ApolloAnimeTrackerAuth isSignedInToService:[self service]]) return;
+    ApolloLog(@"[AnimeTracker] reading the list again: %@", why);
+    for (ApolloAnimeMedia *media in self.results) media.listStatusKnown = NO;
+    self.selected.listStatusKnown = NO;
+    [self.statusFailed removeAllObjects];
+    [self reloadHero];
 }
 
 - (void)dealloc {
@@ -619,6 +660,12 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 }
 
 - (void)startLookup {
+    [self startLookupKeepingMatch:0];
+}
+
+// `anilistID`: the match to show as the card again when the lookup still has it
+// (0: the best one).
+- (void)startLookupKeepingMatch:(NSInteger)anilistID {
     NSUInteger generation = ++self.generation;
     __weak typeof(self) weakSelf = self;
     ApolloAnimeLookupCompletion completion = ^(NSArray<ApolloAnimeMedia *> *results, NSError *error) {
@@ -626,6 +673,9 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
         if (!self || self.generation != generation) return;
         self.results = results ?: @[];
         self.selected = self.results.firstObject;
+        for (ApolloAnimeMedia *media in self.results) {
+            if (anilistID > 0 && media.anilistID == anilistID) self.selected = media;
+        }
         // A link names one exact series. AniList numbers anime and manga from
         // one sequence, so an /anime/ link can turn out to be a manga: the
         // switch follows what the link really is.
@@ -737,13 +787,13 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
             if (!self || self.generation != generation) return;
             ApolloAnimeMedia *best = results.firstObject, *before = earlier.firstObject;
             if (best && (!before || best.matchScore > before.matchScore)) {
-                self.searchBar.text = name;
+                [self showSearchedName:name];
                 completion(results, nil);
             } else if (earlier.count) {
                 completion(earlier, nil);
             } else {
                 // Nothing either way: the box shows the name that was tried.
-                self.searchBar.text = name;
+                [self showSearchedName:name];
                 completion(results, error);
             }
         }];
@@ -768,6 +818,15 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
         // (Each one drops out by itself when its lookup has been superseded.)
         for (void (^waiter)(NSString *) in waiters) waiter(name);
     });
+}
+
+// The name the model read, in the search box, unless the user is writing there.
+- (void)showSearchedName:(NSString *)name {
+    if (!self.searchEdited) self.searchBar.text = name;
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
+    self.searchEdited = YES;
 }
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
@@ -939,7 +998,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
     // "Add to Planning" on a finished series would move it back.
     BOOL checkFailed = NO, checking = NO;
     if (signedIn && media && !media.listStatusKnown) {
-        checkFailed = [self.statusFailedIDs containsObject:@(media.anilistID)];
+        checkFailed = [self.statusFailed containsObject:media];
         checking = !checkFailed;
         if (checking) [self loadListStatusForMedia:media];
     }
@@ -1044,8 +1103,8 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
     [self reloadHero];
     __weak typeof(self) weakSelf = self;
     [ApolloAnimeTrackerClient setListStatus:status forMedia:media service:service completion:^(NSError *error) {
+        // (The toasts don't need the sheet: it may have been closed by now.)
         typeof(self) self = weakSelf;
-        if (!self) return;
         self.savingList = NO;
         [self reloadHero];
         NSString *list = ApolloAnimeListStatusTitle(status, media.kind, service);
@@ -1068,7 +1127,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
     if (!media) return;
     if (!media.listStatusKnown) {
         // "Try Again": read the list once more (the card restarts the check).
-        [self.statusFailedIDs removeObject:@(media.anilistID)];
+        [self.statusFailed removeObject:media];
         [self reloadHero];
         return;
     }
@@ -1076,27 +1135,25 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
 }
 
 - (void)loadListStatusForMedia:(ApolloAnimeMedia *)media {
-    NSNumber *key = @(media.anilistID);
-    if ([self.statusLoadingIDs containsObject:key]) return;
-    [self.statusLoadingIDs addObject:key];
+    if ([self.statusLoading containsObject:media]) return;
+    [self.statusLoading addObject:media];
     __weak typeof(self) weakSelf = self;
     [ApolloAnimeTrackerClient loadListStatusForMedia:media service:[self service] completion:^(NSError *error) {
         typeof(self) self = weakSelf;
         if (!self) return;
-        [self.statusLoadingIDs removeObject:key];
+        [self.statusLoading removeObject:media];
         if (error) {
             ApolloLog(@"[AnimeTracker] couldn't read the list entry: code %ld", (long)error.code);
-            [self.statusFailedIDs addObject:key];
+            [self.statusFailed addObject:media];
         }
         if (self.selected == media) [self reloadHero];
     }];
 }
 
 - (void)resolvePageForMedia:(ApolloAnimeMedia *)media {
-    NSNumber *key = @(media.anilistID);
-    // One ask per entry per sheet; the Open button asks again itself.
-    if ([self.pageAskedIDs containsObject:key]) return;
-    [self.pageAskedIDs addObject:key];
+    // One ask per entry; the Open button asks again itself.
+    if ([self.pageAsked containsObject:media]) return;
+    [self.pageAsked addObject:media];
     __weak typeof(self) weakSelf = self;
     [ApolloAnimeTrackerClient resolvePageForMedia:media service:[self service] completion:^(NSError *error) {
         typeof(self) self = weakSelf;
@@ -1126,7 +1183,7 @@ typedef NS_ENUM(NSInteger, ApolloAnimeLookupState) {
         if (signedIn) {
             ApolloShowToast([@"Signed in to " stringByAppendingString:ApolloAnimeTrackerServiceName(service)]);
             // Ask again as the signed-in user: the answer now says what is on their list.
-            [self startLookup];
+            [self startLookupKeepingMatch:self.selected.anilistID];
             return;
         }
         [self.tableView reloadData];
