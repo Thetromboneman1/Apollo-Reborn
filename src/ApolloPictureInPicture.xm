@@ -7,9 +7,11 @@
 #import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloDeviceGeometry.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloMediaAutoplay.h"
 #import "ApolloPiPPolicy.h"
+#import "ApolloYouTubeInPost.h"
 #import "ApolloVideoVisibility.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
@@ -68,6 +70,7 @@ extern AVPlayer *ApolloVideoUnmute_GetPlayerFromVideoNode(id videoNode);
 extern void ApolloVideoUnmute_SyncMuteButtonIcon(id richMediaNode, BOOL isMuted);
 extern void ApolloVideoUnmute_ClearProtectionIfPlayer(AVPlayer *player);
 extern void ApolloVideoUnmute_SilenceYieldedPlayerForPiPClaim(AVPlayer *player);
+extern void ApolloVideoUnmute_MuteForOtherAppAudio(AVPlayer *player);
 extern BOOL ApolloVideoUnmute_IsNavigatingBack(void);
 extern BOOL ApolloVideoUnmute_IsPlayerPresentedFullscreen(AVPlayer *player);
 extern void ApolloVideoUnmute_NotePlayerDeliberatelyStopped(AVPlayer *player);
@@ -110,6 +113,7 @@ extern BOOL ApolloVideoUnmute_ProtectsAudioSession(void);
 // PiP when the card takes the sound; HoldsBackAutomaticUnmute is YES while a
 // YouTube video plays in PiP, which gates the card's mute pass.
 extern void ApolloYTPiP_PauseForAppAudio(NSString *why);
+extern BOOL ApolloYTPiP_IsCardVideo(void);
 extern BOOL ApolloYTPiP_HoldsBackAutomaticUnmute(void);
 // Exported from ApolloSwipeUpComments.xm. A media pane leaves the fullscreen
 // pager visible, so hidden comments-header lifecycle callbacks must not pause
@@ -118,6 +122,13 @@ extern BOOL ApolloSwipeCommentsProtectsFullscreenPlayer(AVPlayer *player);
 
 // Defined in PictureInPictureViewController.m (plain global — not mangled).
 extern NSString *const ApolloPictureInPictureChangedNotification;
+
+// The card's player when it is a YouTube video from a post (ApolloYouTubeInPost.xm),
+// else nil. It draws a web view instead of an AVPlayerLayer and plays on WebKit's
+// own audio session, so Apollo's session is never claimed or handed back for it.
+static ApolloYouTubePostPlayer *PiPYouTubePlayer(AVPlayer *player) {
+    return [player isKindOfClass:ApolloYouTubePostPlayer.class] ? (ApolloYouTubePostPlayer *)player : nil;
+}
 
 // =============================================================================
 // MARK: - Small helpers (per-TU statics; mirrors ApolloVideoUnmute.xm patterns)
@@ -466,6 +477,11 @@ static void PiPClaimMixablePlaybackSession(void) {
     [session setActive:YES withOptions:0 error:nil];
 }
 
+// Music, a podcast or a call in another app.
+static BOOL PiPOtherAppIsPlayingAudio(void) {
+    return [AVAudioSession sharedInstance].isOtherAudioPlaying;
+}
+
 // Did the user turn this player's sound on? player.muted alone can't answer:
 // Apollo's fresh comments/fullscreen players keep AVPlayer's default
 // muted == NO (silenced by the Ambient session), so a muted-sounding video can
@@ -478,6 +494,7 @@ static void PiPClaimMixablePlaybackSession(void) {
 //
 static BOOL PiPPlayerIsDeliberatelyAudible(AVPlayer *player) {
     if (!player || player.muted) return NO;
+    if (PiPYouTubePlayer(player)) return YES; // not on Apollo's session, so unmuted is audible
     AVAudioSession *session = [AVAudioSession sharedInstance];
     return [session.category isEqualToString:AVAudioSessionCategoryPlayback]
         && !(session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers);
@@ -970,6 +987,7 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // Contextual entry point (settings IA): gear beside the close button opening
 // the Picture-in-Picture settings screen via the route registry.
 @property (nonatomic, strong) UIButton *settingsButton;
+@property (nonatomic, strong) UIButton *youTubeButton; // YouTube videos only
 // Optional overlay extras (settings-gated): skip back/ahead by sPiPSkipSeconds,
 // plus a read-only progress strip along the bottom edge.
 @property (nonatomic, strong) UIButton *skipBackButton;
@@ -1081,6 +1099,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // the player and its sound state. -closeTapped reads it: closing over a held
 // home hands the video back to it still playing.
 @property (nonatomic, assign) BOOL homeVisibleUnderCard;
+// A picture of the YouTube video in the card while it fades out.
+@property (nonatomic, strong) UIView *youTubeStill;
 // Where that hold is: the home's nodes (weak; a reused or freed cell must not
 // be kept alive) and whether it is a comments header rather than a feed cell.
 // Closing over a held feed home uses the feed's close routing whatever the
@@ -1094,6 +1114,8 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
                      videoNode:(id)videoNode player:(AVPlayer *)player
                    inlineLayer:(AVPlayerLayer *)inlineLayer
                         origin:(ApolloPiPCardOrigin)origin;
+// The YouTube video playing in a post, scrolled away: the card shows its web view.
+- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player;
 - (void)notePinnedHomeOffscreen:(id)videoNode;
 // The held home (homeVisibleUnderCard) is no longer visible: clear the hold.
 - (void)noteHeldHomeOffscreenForVideoNode:(id)videoNode;
@@ -1155,6 +1177,44 @@ static const NSTimeInterval kPiPControlsAutoHideDelay = 3.0;
 // Returns the singleton WITHOUT creating it — used by the hot-path predicates
 // so an untouched feature costs one nil check.
 static ApolloPiPController *sPiPSharedController = nil;
+
+// A card that stopped another app's audio gave the sound to a fullscreen video
+// without handing the session back. Apollo hands it back when the viewer closes,
+// but only if the viewer's video had sound (its mute dance); after a muted one
+// the user's music stayed off with nothing playing.
+static BOOL sPiPSessionOwedAfterViewer = NO;
+
+// The card gives the sound up to a fullscreen viewer: the session is the
+// viewer's now, so this card's close must not take it down to Ambient.
+static void PiPLeaveSessionToViewer(ApolloPiPController *controller) {
+    if (controller.sessionClaimedAudibly) sPiPSessionOwedAfterViewer = YES;
+    controller.sessionClaimedAudibly = NO;
+}
+
+// The fullscreen viewer closed (MediaPageViewController viewDidDisappear:).
+// Waits for Apollo's mute dance (T+100ms) and the fullscreen button's hand-off
+// (T+250ms), then hands the session back unless something has the sound.
+static void PiPHandBackSessionAfterViewer(void) {
+    if (!sPiPSessionOwedAfterViewer) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!sPiPSessionOwedAfterViewer) return;
+        sPiPSessionOwedAfterViewer = NO;
+        ApolloPiPController *controller = sPiPSharedController;
+        // Sound again: whoever has it hands the session back when it ends.
+        if ((controller.active && [controller cardIsDeliberatelyAudible])
+            || ApolloVideoUnmute_ProtectsAudioSession()) return;
+        ApolloLog(@"[PiP] Fullscreen closed and nothing has the sound — handing the audio session back (Ambient, inactive)");
+        BOOL cardPlaying = controller.active && controller.player.rate != 0;
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+        [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+        [session setActive:NO
+               withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                     error:nil];
+        // Deactivating can pause what still plays, as for the card's mute button.
+        if (cardPlaying) [controller resumeIfPausedShortlyAfterMute];
+    });
+}
 
 // Set while PiP itself hands the audio session back (Ambient + deactivate):
 // ApolloPiP_ShouldBlockAudioSessionDowngrade consults this, and without the
@@ -1311,8 +1371,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 return NO;
             }
             if (sameLink && player) {
-                ApolloLog(@"[PiP] Same post re-entered with a new player — closing stale PiP");
-                [self teardownKeepPlaying:NO];
+                [self moveIntoHeaderPlayer:player cell:cellNode richMediaNode:richMediaNode videoNode:videoNode];
             } else if (sameLink && !self.cardFromFullscreen) {
                 [self awaitHeaderPlayerForCell:cellNode richMediaNode:richMediaNode];
             } else if (sameLink) {
@@ -1544,6 +1603,29 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     });
 }
 
+// The card's own post was opened and its header plays the video with a player
+// of its own (always so in compact mode): the video would show twice, so the
+// card closes. The new player goes on from the card's spot, with the card's
+// sound, as when the card's own player moves into the header. A muted card
+// leaves the sound to Unmute Videos in Comments.
+- (void)moveIntoHeaderPlayer:(AVPlayer *)fresh cell:(id)cellNode
+               richMediaNode:(id)richMediaNode videoNode:(id)videoNode {
+    AVPlayer *cardPlayer = self.player;
+    CMTime spot = cardPlayer.currentTime;
+    BOOL keepsSpot = !self.cardIsGifContent && CMTIME_IS_NUMERIC(spot)
+        && !PiPPlayerPlayedToEndAndParked(cardPlayer);
+    BOOL audible = [self prepareHandBackSound];
+    ApolloLog(@"[PiP] The card's own post opened with a player of its own — closing the card (at %.1fs, audible=%d)",
+              keepsSpot ? CMTimeGetSeconds(spot) : 0.0, (int)audible);
+    if (audible) self.handingBack = YES; // the header takes the sound just below
+    [self teardownKeepPlaying:NO];
+    if (keepsSpot) {
+        CMTime slack = CMTimeMakeWithSeconds(0.25, NSEC_PER_SEC);
+        [fresh seekToTime:spot toleranceBefore:slack toleranceAfter:slack];
+    }
+    if (audible) ApolloVideoUnmute_HeaderAdoptedPiPVideo(cellNode, richMediaNode, videoNode, YES);
+}
+
 // Deferred arm of the same-link stale-card guard above: the cell's fresh
 // player attaches asynchronously (no visibility event fires for it), so poll
 // a few times and close the card if a DIFFERENT live player starts rendering
@@ -1552,7 +1634,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)sameLinkRecheckWithRichMediaNode:(__weak id)weakRich attempts:(NSUInteger)attempts
                               generation:(NSUInteger)generation cell:(__weak id)weakCell {
     __weak __typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         __typeof(self) strongSelf = weakSelf;
         BOOL done = YES;
@@ -1568,8 +1650,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
                 // not close a card a cancelled gesture would keep) — retry.
                 if (fresh && fresh != strongSelf.player && fresh.rate != 0
                     && !ApolloVideoUnmute_IsNavigatingBack()) {
-                    ApolloLog(@"[PiP] Same post's fresh player materialized — closing stale PiP");
-                    [strongSelf teardownKeepPlaying:NO];
+                    [strongSelf moveIntoHeaderPlayer:fresh cell:weakCell
+                                       richMediaNode:weakRich videoNode:videoNode];
                 } else if (attempts > 1) {
                     done = NO;
                     [strongSelf sameLinkRecheckWithRichMediaNode:weakRich attempts:attempts - 1
@@ -1604,7 +1686,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     }
     objc_setAssociatedObject(cellNode, kPiPSameLinkRecheckKey, @(self.generation),
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self sameLinkRecheckWithRichMediaNode:richMediaNode attempts:3
+    [self sameLinkRecheckWithRichMediaNode:richMediaNode attempts:12
                                 generation:self.generation cell:cellNode];
 }
 
@@ -1704,6 +1786,54 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 
     // A video that was already audible arrives holding the sound: no rate or
     // muted KVO fires for a state the player already had.
+    [self noteSoundHoldingChanged];
+}
+
+- (void)takeOverYouTube:(ApolloYouTubePostPlayer *)player {
+    if (self.active) {
+        ApolloLog(@"[PiP] New takeover while active — closing previous PiP");
+        [self teardownKeepPlaying:NO];
+    }
+    self.generation++;
+    self.cardOrigin = ApolloPiPCardOriginComments;
+    self.player = player;
+    self.playerItem = player.currentItem;
+    self.link = player.link;
+    // No nodes: the post shows its thumbnail meanwhile, and the player itself
+    // knows where its post is.
+    self.richMediaNode = nil;
+    self.videoNode = nil;
+    self.ownedNonShareable = NO;
+    self.cardIsGifContent = NO;
+    self.cardFromFullscreen = NO;
+    self.active = YES;
+    self.restoring = NO;
+    self.resumeOnForeground = NO;
+    self.sessionClaimedAudibly = NO;
+    self.aspectRatio = player.videoAspect;
+    ApolloLog(@"[PiP] Taking over the YouTube video (muted=%d, aspect=%.2f)", player.muted, self.aspectRatio);
+
+    [self ensureWindowForAnchorView:player.videoView];
+    [self buildCardIfNeeded];
+    self.cardRevealed = NO;
+    self.stashedSide = 0;
+    self.stashHandle.hidden = YES;
+    self.card.hidden = YES;
+    [self hideControlsOverlay];
+    self.progressFraction = 0;
+    self.playerView.playerLayer.player = nil;
+
+    [player cardTookVideo];
+    UIView *videoView = player.videoView;
+    videoView.frame = self.playerView.bounds;
+    videoView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.playerView addSubview:videoView];
+
+    [self installPlayerObservers];
+    // System PiP is WebKit's for this video, and it was only ever armed for an
+    // inline Reddit video.
+    [self disarmInlineNativePiPIfIdle];
+    [self revealCard];
     [self noteSoundHoldingChanged];
 }
 
@@ -2083,8 +2213,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 // reappearing): -cardIsDeliberatelyAudible. When it is, the inline home that
 // adopts it keeps the Playback session, so the card must not hand the session
 // back to Ambient on the way out: sessionClaimedAudibly is cleared here.
+// A card left paused while another app plays (-handleWillEnterForeground) goes
+// back muted: scrolling to its post must not stop that app's audio.
 - (BOOL)prepareHandBackSound {
     BOOL audible = [self cardIsDeliberatelyAudible];
+    if (audible && self.player.rate == 0 && PiPOtherAppIsPlayingAudio()) {
+        ApolloLog(@"[PiP] Hand-back of a paused card while another app plays audio — muted");
+        return NO;
+    }
     if (audible) self.sessionClaimedAudibly = NO;
     return audible;
 }
@@ -2118,6 +2254,17 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // (Gesture handlers also early-out on restoring as a second line of
     // defense.)
     self.card.userInteractionEnabled = NO;
+
+    // A YouTube video is one web view: it goes back to its post now, and the
+    // card fades out over a still of it.
+    ApolloYouTubePostPlayer *youTube = PiPYouTubePlayer(self.player);
+    if (youTube) {
+        UIView *still = [self.playerView snapshotViewAfterScreenUpdates:NO];
+        still.frame = self.playerView.bounds;
+        if (still) [self.playerView addSubview:still];
+        self.youTubeStill = still;
+        [youTube cardReleasedVideoReturningToPost:YES];
+    }
 
     // Simple fade — the inline video has been rendering the same frames all
     // along, so the card just dissolves away.
@@ -2168,6 +2315,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // pure read, before anything below clears sessionClaimedAudibly.
     BOOL cardMutedBeforeTeardown = ![self cardIsDeliberatelyAudible];
 
+    ApolloYouTubePostPlayer *youTube = PiPYouTubePlayer(player);
+
     // A player parked at its end (Loop off) must never be handed back as-is:
     // Apollo's next inline play() would no-op on the at-end item and freeze
     // the video on its last frame with no recovery (the card's rescue paths
@@ -2185,6 +2334,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     [self cancelAnimator];
 
     self.playerView.playerLayer.player = nil;
+    [self.youTubeStill removeFromSuperview];
+    self.youTubeStill = nil;
     [self.progressFill.layer removeAllAnimations]; // could otherwise run for the clip's remaining length
     self.card.hidden = YES;
     self.card.alpha = 1.0;
@@ -2213,6 +2364,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     self.link = nil;
     self.richMediaNode = nil;
     self.videoNode = nil;
+
+    if (youTube) {
+        // Back in its post or over, and never on Apollo's audio session. None
+        // of the inline hand-offs below apply: no node of Apollo's plays it.
+        if (youTube.inCard) [youTube cardReleasedVideoReturningToPost:keepPlaying];
+        [self noteSoundHoldingChanged];
+        return;
+    }
 
     if (!keepPlaying && wasGifContent && player) {
         // A GIF should keep looping inline, so leave it as-is rather than
@@ -2372,8 +2531,9 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         // A YouTube video in system PiP pauses too: same process, same
         // session, and the card is deliberately audible now (every claim
         // path — the speaker button, play on an audible card, a fullscreen
-        // handoff — reports through here).
-        ApolloYTPiP_PauseForAppAudio(@"the PiP card took the sound");
+        // handoff — reports through here). Unless it is the card's own video,
+        // in system PiP since the user left the app.
+        if (!ApolloYTPiP_IsCardVideo()) ApolloYTPiP_PauseForAppAudio(@"the PiP card took the sound");
         return;
     }
 
@@ -2452,7 +2612,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 }
 
 - (void)noteSessionLost:(NSString *)why {
-    if (!self.active) return;
+    if (!self.active || PiPYouTubePlayer(self.player)) return; // WebKit handles its own interruptions
     // An audible card owns its session claim (as on the user's pause), so the
     // user's play after the interruption re-raises Playback (-playPauseTapped).
     if ([self cardIsDeliberatelyAudible]) self.sessionClaimedAudibly = YES;
@@ -2475,7 +2635,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 }
 
 - (void)resolveSessionReturn:(NSString *)why afterMediaReset:(BOOL)afterMediaReset {
-    if (!self.active) return;
+    if (!self.active || PiPYouTubePlayer(self.player)) return;
     AVPlayer *player = self.player;
     AVPlayerItem *item = player.currentItem;
     // A media-services reset can kill the player: nil, failed, or left with no
@@ -2670,6 +2830,8 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     self.closeButton = makeButton(@"xmark", smallConfig, @selector(closeTapped));
     self.muteButton = makeButton(@"speaker.slash.fill", smallConfig, @selector(muteTapped));
     self.settingsButton = makeButton(@"gearshape.fill", smallConfig, @selector(settingsTapped));
+    self.youTubeButton = makeButton(@"play.rectangle.fill", smallConfig, @selector(youTubeTapped));
+    self.youTubeButton.accessibilityLabel = @"Open in YouTube";
 
     UITapGestureRecognizer *tap =
         [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
@@ -3188,6 +3350,12 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     }
 }
 
+- (void)showControlsOverlay {
+    self.controlsOverlay.hidden = NO;
+    [self syncControlIcons];
+    [self restartControlsTimer];
+}
+
 // Every hide goes through here: the progress fill's animation runs for the
 // clip's entire remaining length, so leaving it active behind a hidden
 // overlay would burn render-server work for minutes — and a stale previous-
@@ -3204,9 +3372,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
         return;
     }
     if (self.controlsOverlay.hidden) {
-        self.controlsOverlay.hidden = NO;
-        [self syncControlIcons];
-        [self restartControlsTimer];
+        [self showControlsOverlay];
     } else {
         [self hideControlsOverlay];
     }
@@ -3293,6 +3459,10 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // keeps the center controls clear of, so it needs no collision handling.
     self.settingsButton.frame = CGRectMake(44, 6, 34, 34);
     self.muteButton.frame = CGRectMake(w - 40, 6, 34, 34);
+    // Open in YouTube sits beside the speaker on the same band, where the card is
+    // wide enough for four (the smallest card, or a tall Short's, may not be).
+    self.youTubeButton.frame = CGRectMake(w - 78, 6, 34, 34);
+    self.youTubeButton.hidden = !PiPYouTubePlayer(self.player) || w - 78 < 44 + 34 + 2;
     // A silent GIF has no audio to toggle — hide the mute control for it (also
     // avoids an unmute tap spuriously claiming the Playback session).
     self.muteButton.hidden = self.cardIsGifContent;
@@ -3319,6 +3489,13 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             ppSize = 52;
             rowCenterY = h / 2;
         }
+    }
+
+    if (!self.youTubeButton.hidden && !showSkips && rowCenterY - ppSize / 2 < 42) {
+        // Four buttons on the band reach over the middle: play/pause goes below
+        // it, smaller if it has to.
+        ppSize = MAX(36, MIN(ppSize, h - 4 - 42));
+        rowCenterY = 42 + ppSize / 2;
     }
 
     self.playPauseButton.frame = CGRectMake(w / 2 - ppSize / 2, rowCenterY - ppSize / 2,
@@ -3569,6 +3746,12 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     } else {
         self.yieldedToPlayer = nil;
     }
+    if (PiPYouTubePlayer(player)) {
+        BOOL wasMuted = player.muted;
+        [player setMuted:NO];
+        if (!wasMuted) [self noteSoundHoldingChanged];
+        return;
+    }
     // Session must be Playback + active first — Apollo's default Ambient
     // silences AVPlayer audio even with muted == NO (mirrors the native unmute
     // sub_100341894).
@@ -3594,14 +3777,14 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 - (void)unmuteOnOpenIfWantedForExplicitEntry:(BOOL)explicitEntry {
     AVPlayer *player = self.player;
     if (!self.active || !player) return;
-    if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, explicitEntry,
-                                     self.cardIsGifContent)) {
-        return;
-    }
     // "Muted" in the deliberate sense: a fresh comments player can read
     // muted == NO while Apollo's Ambient session keeps it silent, and that card
     // must open with sound too. An already audible card has nothing to do.
     if (PiPPlayerIsDeliberatelyAudible(player)) return;
+    if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, explicitEntry,
+                                     self.cardIsGifContent, PiPOtherAppIsPlayingAudio())) {
+        return;
+    }
     ApolloLog(@"[PiP] Unmute When Opened (mode=%ld, explicit=%d, origin=%@, muted=%d) - unmuting the card",
               (long)sPiPUnmuteOnOpen, (int)explicitEntry, PiPCardOriginName(self.cardOrigin),
               (int)player.muted);
@@ -3637,6 +3820,11 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 // (skip buttons, progress bar) can be watched take effect live.
 - (void)settingsTapped {
     ApolloSettingsRouteOpen(@"picture-in-picture");
+    [self restartControlsTimer];
+}
+
+- (void)youTubeTapped {
+    [PiPYouTubePlayer(self.player) openInYouTube];
     [self restartControlsTimer];
 }
 
@@ -3693,13 +3881,15 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // of leaving a paused, muted video in a visible cell. The teardown's
     // -unpin unhides the home's layers.
     BOOL pinnedOverHome = self.pinned && !self.pinnedHomeLeftScreen;
-    BOOL keepPlaying = pinnedOverHome || self.homeVisibleUnderCard;
+    ApolloYouTubePostPlayer *youTube = PiPYouTubePlayer(self.player);
+    // (A YouTube video has no layers to hold: its post is on screen or not.)
+    BOOL keepPlaying = youTube ? [youTube postIsOnScreen] : (pinnedOverHome || self.homeVisibleUnderCard);
     // A comments header is only a home while it is on screen. Going back to the
     // feed leaves the pin and the hold set (the card floats on), and playing on
     // from there would be sound with no video anywhere.
     BOOL overCommentsHeader = self.homeVisibleUnderCard ? self.heldHomeIsCommentsHeader
                                                         : (self.cardOrigin == ApolloPiPCardOriginComments);
-    if (keepPlaying && overCommentsHeader) {
+    if (keepPlaying && overCommentsHeader && !youTube) {
         id header = self.homeVisibleUnderCard ? self.heldHomeRichMediaNode : self.richMediaNode;
         if (!ApolloVideoUnmute_CommentsHeaderIsOnScreen(header, self.player, self.link)) {
             ApolloLog(@"[PiP] Closing a comments card whose header is no longer on screen - stopping its video");
@@ -3721,7 +3911,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
     // back-pop with the toggle OFF): the video goes back to the feed. A card
     // over its comments header is left as it is: its teardown applies
     // "Unmute Videos in Comments" to the header instead.
-    if (keepPlaying && overFeedHome && self.player) {
+    if (keepPlaying && overFeedHome && self.player && !youTube) {
         // The held cell's nodes when a hold recorded them (nil once freed:
         // the unmute side falls back to the player's tracked inline node).
         id homeRichMediaNode = heldOverFeed ? self.heldHomeRichMediaNode : self.richMediaNode;
@@ -3740,7 +3930,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
             PiPRewindIfStoppedAtEnd(self.player);
             [self.player play];
         }
-    } else if (keepPlaying) {
+    } else if (keepPlaying && !youTube) {
         ApolloLog(@"[PiP] Closing over the visible comments header (origin=%@, pinned=%d, held=%d) — header sound per Unmute Videos in Comments",
                   PiPCardOriginName(self.cardOrigin), (int)pinnedOverHome, (int)self.homeVisibleUnderCard);
     }
@@ -3866,7 +4056,7 @@ static BOOL sPiPSessionHandbackInProgress = NO;
 
 - (void)setupNativePiP {
     if (@available(iOS 15.0, *)) {
-        if (self.nativePiP) return;
+        if (self.nativePiP || PiPYouTubePlayer(self.player)) return;
         if (![AVPictureInPictureController isPictureInPictureSupported]) {
             ApolloLog(@"[PiP] Native PiP not supported on this device");
             return;
@@ -4384,11 +4574,16 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
         }
         return;
     }
-    if (self.player.rate != 0) {
-        ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
-        self.resumeOnForeground = YES;
-        [self.player pause];
-    }
+    // A YouTube video may be on its way to system PiP. It pauses the card by
+    // itself if not (ApolloPiP_PauseYouTubeCardInBackground).
+    if (!PiPYouTubePlayer(self.player)) [self pauseInBackground];
+}
+
+- (void)pauseInBackground {
+    if (self.player.rate == 0) return;
+    ApolloLog(@"[PiP] App backgrounded without native PiP — pausing");
+    self.resumeOnForeground = YES;
+    [self.player pause];
 }
 
 - (void)handleWillEnterForeground {
@@ -4413,7 +4608,19 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
             });
         }
     }
-    if (self.active && self.resumeOnForeground) {
+    BOOL otherAppAudio = PiPOtherAppIsPlayingAudio();
+    BOOL cardResumes = self.active && self.resumeOnForeground;
+    BOOL cardHadSound = self.sessionClaimedAudibly && !self.player.muted;
+    ApolloYouTubePostPlayer *youTube = PiPYouTubePlayer(self.player);
+    BOOL cardMayResume = youTube ? [youTube mayPlayOnByItself]
+                                 : ApolloPiPMayResumeWithSound(cardHadSound, otherAppAudio);
+    if (cardResumes && !cardMayResume) {
+        // Playing on would stop the music or podcast the user started meanwhile.
+        // The card's play button takes the sound back (-playPauseTapped).
+        ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the card stays paused");
+        self.resumeOnForeground = NO;
+        if (self.stashedSide == 0) [self showControlsOverlay]; // with its play button
+    } else if (cardResumes) {
         ApolloLog(@"[PiP] App foregrounded — resuming");
         self.resumeOnForeground = NO;
         // The background failsafe handed an audible card's session back —
@@ -4443,8 +4650,12 @@ restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL)
             // Exclusive re-claim only if the video deliberately held audio
             // focus before the failed handoff (captured flag — a silent fresh
             // player reads muted == NO and must not interrupt the user's
-            // music; issue #560).
-            if (wasAudible) {
+            // music; issue #560). A video in a post has no play button, so with
+            // another app playing it goes on muted.
+            if (!ApolloPiPMayResumeWithSound(wasAudible, otherAppAudio)) {
+                ApolloLog(@"[PiP] App foregrounded, another app is playing audio — the video goes on muted");
+                ApolloVideoUnmute_MuteForOtherAppAudio(pausedInline);
+            } else if (wasAudible) {
                 AVAudioSession *session = [AVAudioSession sharedInstance];
                 [session setCategory:AVAudioSessionCategoryPlayback
                                 mode:AVAudioSessionModeDefault options:0 error:nil];
@@ -4538,6 +4749,46 @@ BOOL ApolloPiP_HandleCommentsVisibilityEvent(id cellNode, id richMediaNode,
     return [[ApolloPiPController sharedController] handleVisibilityEventForCell:cellNode
                                                                   richMediaNode:richMediaNode
                                                                           event:event];
+}
+
+// ApolloYouTubeInPost.xm's side of the card.
+BOOL ApolloPiP_TakeOverYouTube(ApolloYouTubePostPlayer *player) {
+    ApolloPiPController *controller = [ApolloPiPController sharedController];
+    [controller takeOverYouTube:player];
+    if (!controller.active || controller.player != player) return NO;
+    // A scroll-away is automatic, as for a Reddit video.
+    [controller unmuteOnOpenIfWantedForExplicitEntry:NO];
+    return YES;
+}
+
+void ApolloPiP_ReturnYouTubeToPost(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && !controller.restoring && PiPYouTubePlayer(controller.player)) [controller restoreInline];
+}
+
+void ApolloPiP_CloseYouTubeCard(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && PiPYouTubePlayer(controller.player)) [controller teardownKeepPlaying:NO];
+}
+
+void ApolloPiP_PauseYouTubeCardInBackground(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && PiPYouTubePlayer(controller.player)) [controller pauseInBackground];
+}
+
+// The card's video goes to the phone's own PiP window, or comes back from it. As
+// with a Reddit video, the card is out of sight meanwhile.
+void ApolloPiP_SetYouTubeCardAway(BOOL away) {
+    ApolloPiPController *controller = sPiPSharedController;
+    if (controller.active && controller.cardRevealed && PiPYouTubePlayer(controller.player)) controller.card.hidden = away;
+}
+
+void ApolloPiP_YouTubeAspectChanged(void) {
+    ApolloPiPController *controller = sPiPSharedController;
+    ApolloYouTubePostPlayer *player = PiPYouTubePlayer(controller.player);
+    if (!controller.active || !player) return;
+    controller.aspectRatio = player.videoAspect;
+    [controller refitCardAnimated:YES];
 }
 
 BOOL ApolloPiP_IsOwnedPlayer(AVPlayer *player) {
@@ -4645,7 +4896,7 @@ BOOL ApolloPiP_ShouldBlockAudioSessionDowngrade(void) {
     // at once and play on an audible card re-claims it (-playPauseTapped). A
     // card paused for another video went through that explicit path, so it no
     // longer blocks either.
-    if (controller.active
+    if (controller.active && !PiPYouTubePlayer(controller.player)
         && ([controller cardHoldsSound]
             || (controller.lastReportedHoldsSound && !controller.explicitSoundStop))) {
         return YES;
@@ -4678,7 +4929,8 @@ void ApolloPiP_MuteSilentCardForYouTubePiP(void) {
     if (!ApolloYTPiP_HoldsBackAutomaticUnmute()) return;
     ApolloPiPController *controller = sPiPSharedController;
     AVPlayer *player = controller.active ? controller.player : nil;
-    if (!player || player.muted || controller.sessionClaimedAudibly || controller.cardIsGifContent) return;
+    if (!player || player.muted || controller.sessionClaimedAudibly || controller.cardIsGifContent
+        || PiPYouTubePlayer(player)) return;
     // The card may share its player with a home that has a record of its own
     // (an auto-unmuted header, the fullscreen viewer): that record stands.
     if (ApolloVideoUnmute_IsDeliberatelyAudiblePlayer(player)) return;
@@ -4804,6 +5056,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // back to Ambient from here, and don't let a later close of this
             // (muted) card do it either — that would silence the other video.
             // The card's mute button re-claims it if the user unmutes.
+            if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
             [controller recordSoundDecision:NO]; // another video has the sound
@@ -4825,6 +5078,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
             // The other video owns the Playback session now; a later close of
             // this card must not hand it back to Ambient. Play on the card
             // re-claims it (-unmuteCardClaimingSession).
+            if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
             controller.sessionClaimedAudibly = NO;
             controller.yieldedToPlayer = newAudiblePlayer;
             [controller recordSoundDecision:NO]; // another video has the sound
@@ -4851,6 +5105,7 @@ void ApolloPiP_YieldAudioToPlayer(AVPlayer *newAudiblePlayer, ApolloPiPSoundRequ
     // fade and blocks the arm, so a home-swipe right after unmuting would not
     // enter system PiP. teardownKeepPlaying:NO also pauses + mutes our player,
     // clears its protection, and syncs the mute-button icon.
+    if (request == ApolloPiPSoundRequestFullscreen) PiPLeaveSessionToViewer(controller);
     controller.sessionClaimedAudibly = NO;
     // The other video has the sound: a comments-origin card's header stays
     // muted (one audible video at a time).
@@ -5058,9 +5313,26 @@ static void PiPHandleFeedViewControllerAppeared(UIViewController *feedVC) {
     // navigation controller found) keeps the old behaviour. The restore walk
     // still runs either way: handing back to a visible home is always right.
     NSNumber *coveredByPush = objc_getAssociatedObject(feedVC, kPiPFeedCoveredByPushKey);
-    BOOL backPop = coveredByPush ? coveredByPush.boolValue : YES;
-    NSString *appearReason = !coveredByPush ? @"unknown (treated as back-pop)"
+    // Folding or turning a Duo can put the comments that covered the feed beside it.
+    // The feed can appear a moment before they are in place, so the fold or turn
+    // itself counts too.
+    BOOL duoLayout = ApolloDuoSplitIsResizing(), beside = ApolloDuoSplitThreadBesideFeed(feedVC) != nil;
+    BOOL backPop = ApolloPiPFeedAppearanceIsGoingBack(coveredByPush, duoLayout, beside);
+    NSString *appearReason = duoLayout || beside ? @"a Duo fold, turn or layout change"
+        : !coveredByPush ? @"unknown (treated as back-pop)"
         : backPop ? @"back-pop" : @"modal dismissal or tab switch";
+
+    // A YouTube video finds its own post again (-[ApolloYouTubePostPlayer reconcile]).
+    // Left here is the rule for a card opened from the comments, as each of its
+    // cards is: back in the feed with its post not on screen, it closes.
+    if (controller.active && PiPYouTubePlayer(controller.player)) {
+        if (backPop && sPiPReturnToPost && !controller.restoring
+            && ![PiPYouTubePlayer(controller.player) postIsOnScreen]) {
+            ApolloLog(@"[PiP] Back-pop to feed, the YouTube video's post not on screen — closing card");
+            [controller closeTapped];
+        }
+        return;
+    }
 
     // Return Video to Post OFF: the walk never restores the video. With the card's cell visible the card holds over it
     // (poster inline, card keeps playing); without it the card stays up as it
@@ -5339,12 +5611,22 @@ static BOOL PiPPagerIsURLOpened(id pageVC) {
     return pageVC && ApolloObjectIvar(pageVC, "link") == nil;
 }
 
+// Opened from a compact row (Post Size: Compact). Those only show a thumbnail
+// and never play inline, whatever the autoplay setting says, so the viewer
+// always makes its own player and nothing in the feed shows the video twice.
+// The pager keeps the cell it came from in a Swift weak ivar.
+static BOOL PiPPagerOpenedFromCompactRow(id pageVC) {
+    return ApolloClassCompactPostCellNode && pageVC
+        && [ApolloReadSwiftWeakObjectIvar(pageVC, "originCellNode")
+            isKindOfClass:ApolloClassCompactPostCellNode];
+}
+
 // The original (owned-player) entry gate: no inline autoplay can be running,
 // and the page owns its player.
 static BOOL PiPFullscreenOwnedPathAllowed(id pageVC) {
     return PiPOwnedPlayerFromMediaPageVC(pageVC) != nil
         && (ApolloNativeAutoplayEffectivelyOff() || PiPPagerIsURLOpened(pageVC)
-            || PiPPagerLinkNeverAutoplays(pageVC));
+            || PiPPagerLinkNeverAutoplays(pageVC) || PiPPagerOpenedFromCompactRow(pageVC));
 }
 
 // The current page's ADOPTED shared player (autoplay on: the viewer borrowed
@@ -5510,7 +5792,7 @@ static BOOL PiPFullscreenWasMutedAfterUnmuteOnOpen(ApolloPiPController *controll
                                                    AVPlayer *player, BOOL wasMuted, BOOL wasPlaying) {
     if (!wasMuted || !controller.active || controller.player != player) return wasMuted;
     if (!ApolloPiPShouldUnmuteOnOpen((ApolloPiPUnmuteOnOpen)sPiPUnmuteOnOpen, YES,
-                                     controller.cardIsGifContent)) {
+                                     controller.cardIsGifContent, PiPOtherAppIsPlayingAudio())) {
         return wasMuted;
     }
     // The fixup only lands an unmuted video audibly when it was playing; a
@@ -5646,8 +5928,9 @@ static void PiPRefreshFullscreenPiPButton(id pageVC) {
                                  closeFrame.size.width, closeFrame.size.height);
     pipButton.alpha = closeButton.alpha;
     // Two paths. Owned: the video can't be autoplaying inline (setting off, a
-    // spoiler/NSFW post — those never autoplay — or a URL-opened viewer, which
-    // has no inline home at all) AND the page has a fullscreen-OWNED player.
+    // spoiler/NSFW post — those never autoplay — a compact row, or a URL-opened
+    // viewer, which has no inline home at all) AND the page has a
+    // fullscreen-OWNED player.
     // Shared: the page adopted the inline player (autoplay on) — resolved as a
     // pinned takeover that hides the inline layer. Image pages keep the X
     // alone. Live checks — every layout/page-swipe pass re-evaluates.
@@ -6005,9 +6288,8 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
             // protection, so the teardown's Ambient + setActive:NO handback
             // would land on top of it, interrupting the fresh player (opens
             // stopped) and leaving it muted==NO-but-silent (#560 signature).
-            // The music resume cue is merely deferred to the fullscreen's own
-            // dismissal mute dance.
-            controller.sessionClaimedAudibly = NO;
+            // The music resume cue is deferred to the viewer's close.
+            PiPLeaveSessionToViewer(controller);
             // Fullscreen took over the post: its dismissal decides the
             // header's and the feed's sound, not this card's close.
             controller.handingToOtherOwner = YES;
@@ -6021,7 +6303,7 @@ static void PiPDecideCurrentFullscreenPage(UIViewController *pager, NSUInteger a
         NSURL *cardURL = PiPAssetURLForNode(nil, controller.player);
         if (cardURL && [cardURL isEqual:PiPAssetURLForNode(nil, fullscreenPlayer)]) {
             ApolloLog(@"[PiP] Fullscreen re-opened our video (asset URL match) — closing card");
-            controller.sessionClaimedAudibly = NO;
+            PiPLeaveSessionToViewer(controller);
             controller.handingToOtherOwner = YES;
             [controller teardownKeepPlaying:NO];
         }
@@ -6152,6 +6434,7 @@ static char kPiPPagerAppearedKey;
     UIViewController *pager = (UIViewController *)self;
     if (pager.isBeingDismissed || pager.isMovingFromParentViewController) {
         objc_setAssociatedObject(pager, &kPiPPagerSoundStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PiPHandBackSessionAfterViewer();
     }
     PiPResolveFullscreenPiPRequest();
 }

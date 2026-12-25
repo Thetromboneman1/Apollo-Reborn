@@ -2,12 +2,15 @@
 
 Builds, signs and publishes Apollo for the owner's iPhone entirely in the
 cloud. A Claude cloud session (or the Actions page) asks for a build; GitHub's
-Mac runners build it; a cloud-only signing certificate signs it; an install
-page on Cloudflare serves it. CornMB is not involved.
+Linux runners build it; a cloud-only signing certificate signs it; an install
+page on Cloudflare serves it. No Mac is involved, neither CornMB nor GitHub's
+Mac runners, which can be out of capacity. The Linux build is for iOS 16 and
+later; releases still come from `release-ipa-variants.yml` on a Mac runner.
 
 | Piece | Where | What it does |
 |---|---|---|
-| `.github/workflows/phone-build.yml` | GitHub Actions | Build (reuses `build-ipa.yml`), sign, publish |
+| `.github/workflows/phone-build.yml` | GitHub Actions | Build on Linux, sign, publish |
+| `scripts/linux-host/` | runner | `setup-ios-toolchain.sh`, `build-widgets.sh` and `package-phone-ipa.sh`: the Linux build |
 | `scripts/cloud/asc_signing.py` | runner | Creates/renews the certificate and profile through the App Store Connect API |
 | `scripts/cloud/apollo_ota.py` | runner | Deploys the `apollo-ota` worker, protects it with Access, uploads the IPA |
 | `cloud/apollo-ota/worker.js` | Cloudflare | The install page, same design as `facebook-ota` |

@@ -1,7 +1,9 @@
 name: Phone build
 
-# Cloud-only phone build. Nothing here needs the Mac:
-#   1. Build IPA (reused workflow): tweak + widgets + Liquid Glass + Safari fix.
+# Cloud-only phone build, on Linux runners throughout: GitHub's Mac runners can
+# be out of capacity, and a build queued for one is dropped after 15 minutes.
+#   1. Build the IPA: tweak + widgets + Liquid Glass + Safari fix, with the
+#      toolchain scripts/linux-host/setup-ios-toolchain.sh puts together.
 #   2. Sign with the cloud-only Apple Development certificate, which
 #      scripts/cloud/asc_signing.py creates and renews through the App Store
 #      Connect API, keeping it in the "Apollo Cloud" 1Password vault.
@@ -79,25 +81,80 @@ jobs:
         run: python3 scripts/cloud/check_setup.py
 
   build:
-    name: Build
+    name: Build IPA
     needs: preflight
-    permissions:
-      contents: write
-    uses: ./.github/workflows/build-ipa.yml
-    with:
-      inject_tweak: true
-      liquid_glass: true
-      output_name: Apollo-Reborn-Phone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      THEOS: ${{ github.workspace }}/../theos
+      IPA_NAME: Apollo-Reborn-Phone-LiquidGlass.ipa
+      BASE_IPA_URL: https://downloads.apolloreborn.app/apollobase.ipa
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Set up the iOS toolchain
+        run: bash scripts/linux-host/setup-ios-toolchain.sh
+
+      - name: Install the cyan injector
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/cyan-venv"
+          "$RUNNER_TEMP/cyan-venv/bin/python" -m pip install --quiet \
+            "https://github.com/asdfzxcvbn/pyzule-rw/archive/04a40f2aa65ec9cb36127f74d52ae4ef71377c50.zip" # v1.4.4
+          echo "$RUNNER_TEMP/cyan-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build the tweak
+        run: make -j"$(nproc)" package FINALPACKAGE=1
+        env:
+          APOLLO_MAL_CLIENT_ID: ${{ secrets.MAL_CLIENT_ID }}
+
+      - name: Build the widgets
+        run: bash scripts/linux-host/build-widgets.sh
+
+      - name: Package the IPA
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$BASE_IPA_URL" -o "$RUNNER_TEMP/base.ipa"
+          bash scripts/verify-base-ipa.sh "$RUNNER_TEMP/base.ipa" "$BASE_IPA_URL"
+          DEB="$(ls -1t packages/*.deb | head -1)"
+          bash scripts/linux-host/package-phone-ipa.sh "$RUNNER_TEMP/base.ipa" "$DEB" "$RUNNER_TEMP/$IPA_NAME"
+
+      - name: Collect debug symbols
+        run: |
+          set -euo pipefail
+          bash scripts/collect-debug-symbols.sh --label rootful --output-dir dist/symbols
+          mkdir -p dist/symbols/widgets
+          cp -R widgets/build/Build/Products/Release-iphoneos/ApolloRebornWidgets.appex.dSYM dist/symbols/widgets/
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ${{ runner.temp }}/${{ env.IPA_NAME }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload the debug symbols
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Apollo-Reborn-dSYMs-${{ github.run_number }}
+          path: dist/symbols
+          if-no-files-found: error
+          retention-days: 30
 
   sign-and-publish:
     name: Sign and publish install page
     needs: build
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
       APOLLO_CLOUD_VAULT: Apollo Cloud
-      IPA_NAME: ${{ needs.build.outputs.ipa_name }}
+      IPA_NAME: Apollo-Reborn-Phone-LiquidGlass.ipa
       IN_NOTE: ${{ inputs.note }}
       IN_NEW_CERTIFICATE: ${{ inputs.new_certificate }}
     steps:
@@ -110,19 +167,28 @@ jobs:
       - name: Download the unsigned IPA
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: ${{ needs.build.outputs.ipa_name }}
+          name: ${{ env.IPA_NAME }}
           path: ${{ runner.temp }}/unsigned
 
-      - name: Install 1Password CLI and Python crypto
+      - name: Install 1Password CLI, rcodesign and Python crypto
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          OP_VERSION: 2.30.3
+          RCODESIGN_VERSION: 0.29.0
+          RCODESIGN_SHA256: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
         run: |
-          brew install --cask 1password-cli
-          op --version
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/op.zip" \
+            "https://cache.agilebits.com/dist/1P/op2/pkg/v${OP_VERSION}/op_linux_amd64_v${OP_VERSION}.zip"
+          unzip -q -o "$RUNNER_TEMP/op.zip" op -d "$RUNNER_TEMP/bin"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rcodesign.tgz" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}/apple-codesign-${RCODESIGN_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          echo "$RCODESIGN_SHA256  $RUNNER_TEMP/rcodesign.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/rcodesign.tgz" -C "$RUNNER_TEMP/bin" --strip-components=1
           python3 -m venv "$RUNNER_TEMP/cloud-venv"
           "$RUNNER_TEMP/cloud-venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
           echo "$RUNNER_TEMP/cloud-venv/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: Get the cloud certificate and profile
         run: |
@@ -135,31 +201,11 @@ jobs:
 
       - name: Sign the IPA
         run: |
-          set -euo pipefail
-          S="$RUNNER_TEMP/signing"
-          P12_PASSWORD="$(cat "$S/signing.p12.password")"
-          echo "::add-mask::$P12_PASSWORD"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
-          echo "::add-mask::$KEYCHAIN_PASSWORD"
-          KEYCHAIN="$RUNNER_TEMP/apollo-cloud.keychain-db"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 3600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$RUNNER_TEMP/wwdr.cer"
-          security import "$RUNNER_TEMP/wwdr.cer" -k "$KEYCHAIN" -T /usr/bin/codesign || true
-          security import "$S/signing.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
-          # Put the build keychain first in the search list, keeping the others.
-          existing=$(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
-          # shellcheck disable=SC2086
-          security list-keychains -d user -s "$KEYCHAIN" $existing
-          IDENTITY="$(tr -d '[:space:]' < "$S/identity.txt")"
-          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "$IDENTITY" || {
-            echo "::error title=Signing identity missing::The certificate did not import as a usable codesigning identity."
-            exit 1
-          }
-          bash scripts/resign-ipa-codesign.sh "$RUNNER_TEMP/unsigned/$IPA_NAME" "$IDENTITY" \
-            --profile "$S/profile.mobileprovision" -o "$RUNNER_TEMP/Apollo-Reborn-Phone-signed.ipa"
+          python scripts/cloud/sign_linux.py --ipa "$RUNNER_TEMP/unsigned/$IPA_NAME" \
+            --signing-dir "$RUNNER_TEMP/signing" --out "$RUNNER_TEMP/Apollo-Reborn-Phone-signed.ipa"
+
+      - name: Check the signed IPA
+        run: python scripts/cloud/check_signed.py "$RUNNER_TEMP/Apollo-Reborn-Phone-signed.ipa" --apple
 
       - name: Publish to the install page
         run: |
@@ -193,6 +239,4 @@ jobs:
 
       - name: Remove signing material
         if: always()
-        run: |
-          security delete-keychain "$RUNNER_TEMP/apollo-cloud.keychain-db" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/wwdr.cer"
+        run: rm -rf "$RUNNER_TEMP/signing"

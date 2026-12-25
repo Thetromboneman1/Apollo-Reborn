@@ -18,6 +18,7 @@
 #import "TagFiltersViewController.h"
 #import "settings/ApolloAISettingsViewController.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
 #import "settings/ApolloICloudBackupsViewController.h"
@@ -28,6 +29,7 @@
 #import "settings/ApolloLinkCompanionViewController.h"
 #import "settings/CustomAPIViewController.h"
 #import "crash/ApolloCrashReportsViewController.h"
+#import "settings/ApolloLanguageViewController.h"
 #import "settings/ApolloKeylessRouteStatusViewController.h"
 #import "settings/ApolloRateLimitSettingsViewController.h"
 #import "settings/ApolloHoustonSettingsViewController.h"
@@ -78,6 +80,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
 
         add(@"reborn", @"Apollo Reborn", @"Settings", ApolloSettingsInsetGrouped([CustomAPIViewController class]));
         add(@"setup-assistant", @"Setup Assistant", @"Apollo Reborn → Setup", ^UIViewController *{ return [ApolloSetupAssistantViewController new]; });
+        add(@"language", @"Language", @"Apollo Reborn → Setup", ApolloSettingsInsetGrouped([ApolloLanguageViewController class]));
         if (NSClassFromString(@"ApolloContentBridge")) {
             add(@"siri-spotlight", @"Siri & Spotlight", @"Apollo Reborn", ApolloSettingsInsetGrouped([ApolloSiriSettingsViewController class]));
         }
@@ -119,6 +122,7 @@ static void ApolloSettingsRouterEnsureRegistry(void) {
                 @"Apollo Reborn → Features → Interface → Customize Action Menus",
                 ^UIViewController *{ return [[ApolloActionMenuEditorViewController alloc] initWithContext:context]; });
         }
+        add(@"editor-toolbar", @"Customize Editor Toolbar", @"Apollo Reborn → Features → Interface", ApolloSettingsInsetGrouped([ApolloEditorToolbarSettingsViewController class]));
         add(@"notification-backend", @"Notification Backend", @"Apollo Reborn → Advanced", ApolloSettingsInsetGrouped([ApolloNotificationBackendViewController class]));
         add(@"automatic-backups", @"Automatic Backups", @"Apollo Reborn → Data", ApolloSettingsInsetGrouped([ApolloAutomaticBackupViewController class]));
         add(@"icloud-backups", @"iCloud Backups", @"Apollo Reborn → Data → Backup Settings", ApolloSettingsInsetGrouped([ApolloICloudBackupsViewController class]));

@@ -78,6 +78,8 @@
 #import "settings/ApolloBackupDocument.h"
 #import "settings/ApolloAutomaticBackup.h"
 #import "settings/ApolloAutomaticBackupViewController.h"
+#import "settings/ApolloLanguageViewController.h"
+#import "localization/ApolloAppLanguage.h"
 #import "settings/ApolloLocalBackupsViewController.h"
 #import "settings/ApolloICloudBackupStore.h"
 #import "settings/ApolloICloudBackupsViewController.h"
@@ -94,6 +96,7 @@
 #import "settings/ApolloSubredditSectionsViewController.h"
 #import "ApolloActionMenuLayout.h"
 #import "settings/ApolloActionMenuSettingsViewController.h"
+#import "settings/ApolloEditorToolbarSettingsViewController.h"
 #import "ApolloFollowingSection.h"
 #import "settings/TranslationSettingsViewController.h"
 #import "PictureInPictureViewController.h"
@@ -1373,9 +1376,18 @@ typedef NS_ENUM(NSInteger, Tag) {
         }];
     apiKeys.iconSystemName = @"key.fill";
     apiKeys.iconTileColor = [UIColor systemGrayColor];
+    ApolloSettingsRow *language =
+        [self hubDisclosureRowWithID:@"setup.language"
+                               title:@"Language"
+                            subtitle:^NSString * { return ApolloAppLanguageNativeName(ApolloAppLanguage()); }
+                                push:^UIViewController * {
+            return [[ApolloLanguageViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    language.iconSystemName = @"globe";
+    language.iconTileColor = UIColor.systemBlueColor;
     return [ApolloSettingsSection sectionWithTitle:@"Setup"
                                             footer:@"Your Reddit sign-in credentials, plus optional Imgur, Giphy and Image Chest keys for uploads and GIFs, and a Kagi Session Link for searching Reddit with Kagi."
-                                              rows:@[ assistant, apiKeys ]];
+                                              rows:@[ assistant, apiKeys, language ]];
 }
 
 - (ApolloSettingsSection *)buildFeaturesSection {
@@ -2169,9 +2181,9 @@ typedef NS_ENUM(NSInteger, Tag) {
 
 // The "Open in App" screen now lives in native General → Open Links — see
 // ApolloSettingsNativeInjections.xm. Besides the Bluesky / GitHub / Steam
-// toggles it mirrors Apollo's own YouTube switch and "Open Links in" browser
-// picker against their native keys; the native General → Other rows are
-// hidden (registration in the same file).
+// toggles it has the YouTube choice and mirrors Apollo's own "Open Links in"
+// browser picker, against their native keys; the native General → Other rows
+// are hidden (registration in the same file).
 
 // Compact state shown below the Info Row disclosure. This is derived from the
 // same globals as the destination form, so returning from that screen only
@@ -2313,7 +2325,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     ApolloSettingsRow *floatingTabs =
         [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabs"
-                                     title:@"Floating Post Tabs"
+                                     title:@"Floating Tabs"
                                       isOn:^BOOL { return sFloatingPostTabs; }
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsSwitchToggled:sender]; }];
 
@@ -2331,9 +2343,21 @@ typedef NS_ENUM(NSInteger, Tag) {
                                   onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsPreviewSwitchToggled:sender]; }];
     preview.visible = ^BOOL { return sFloatingPostTabs; };
 
-    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs"
-                                            footer:@"Keep up to 5 posts open as floating bubbles. In a post, choose Keep in Floating Tab from the ••• menu. Tap a bubble to jump back to the post, or drag it onto the ✕ to close it. Magnetic Stacking piles bubbles together when you drop one on another. Hold to Preview shows the post while you hold a bubble down, and opens it when you let go."
-                                              rows:@[ floatingTabs, magnet, preview ]];
+    NSString *footer = @"Keep up to 8 posts and subreddits open as bubbles: choose Keep in Floating Tab from the ••• menu. Tap a bubble to go back, hold it to preview, or drop it on another to pile them up. Drag it onto the ✕ to close it.";
+    if (!ApolloFloatingTabsOutsideSupported()) {
+        return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview ]];
+    }
+
+    ApolloSettingsRow *outside =
+        [ApolloSettingsRow switchRowWithID:@"gen.floatingPostTabsOutside"
+                                     title:@"Show Outside Apollo"
+                                      isOn:^BOOL { return sFloatingPostTabsOutside; }
+                                  onToggle:^(UISwitch *sender) { [weakSelf floatingPostTabsOutsideSwitchToggled:sender]; }];
+    outside.visible = ^BOOL { return sFloatingPostTabs; };
+    footer = [footer stringByAppendingFormat:@" Show Outside Apollo lists them %@ while you're in other apps.",
+              UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+                  ? @"on the Lock Screen" : @"in the Dynamic Island or on the Lock Screen"];
+    return [ApolloSettingsSection sectionWithTitle:@"Floating Tabs" footer:footer rows:@[ floatingTabs, magnet, preview, outside ]];
 }
 
 // Interface group screen (ApolloInterfaceSettingsViewController) — appearance,
@@ -2562,6 +2586,22 @@ typedef NS_ENUM(NSInteger, Tag) {
         rows:@[ actionMenus ]];
 }
 
+// Interface → Text Editor: the formatting toolbar's buttons live on their own
+// screen (ApolloEditorToolbarSettingsViewController).
+- (ApolloSettingsSection *)buildInterfaceTextEditorSection {
+    ApolloSettingsRow *toolbar =
+        [self hubDisclosureRowWithID:@"interface.editorToolbar"
+                               title:@"Customize Editor Toolbar"
+                            subtitle:nil
+                                push:^UIViewController * {
+            return [[ApolloEditorToolbarSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+        }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Text Editor"
+        footer:@"Reorder or hide the buttons above the keyboard."
+        rows:@[ toolbar ]];
+}
+
 - (ApolloSettingsSection *)buildUserProfilesLayoutSection {
     ApolloSettingsRow *layout =
         [ApolloSettingsRow disclosureRowWithID:@"profiles.layout"
@@ -2716,8 +2756,11 @@ typedef NS_ENUM(NSInteger, Tag) {
     };
 
     NSString *displayNavigationFooter =
-    @"Spelling applies to screens as they open; reopen Apollo to update everything. True Black Keyboard paints the keyboard background pure black in the chosen appearance and takes effect the next time the keyboard appears. Return Button puts an arrow beside Back after a status bar tap scrolls to the top; tap it, the navigation bar, or the status bar again to go back to where you were. Multi-Column Layout is an experimental, restart-applied option on supported iPad and expanded iOS 27 windows.";
+    @"True Black Keyboard paints the keyboard background pure black in the chosen appearance and takes effect the next time the keyboard appears. Return Button puts an arrow beside Back after a status bar tap scrolls to the top; tap it, the navigation bar, or the status bar again to go back to where you were. Multi-Column Layout is an experimental, restart-applied option on supported iPad and expanded iOS 27 windows.";
 
+    if (ApolloAppLanguageIsEnglish()) { // the Spelling row only shows in English
+        displayNavigationFooter = [@"Spelling applies to screens as they open; reopen Apollo to update everything. " stringByAppendingString:displayNavigationFooter];
+    }
     if (IsLiquidGlass()) {
         displayNavigationFooter = [displayNavigationFooter stringByAppendingString:
             @"\n\nIn Liquid Glass, navigation titles stay centered unless expanded actions need room. Collapse Navigation Actions hides the actions behind an ellipsis until tapped; scrolling collapses them again. With it off, actions stay expanded. Center Title Between Buttons centers the title in the space between the back button and actions. Both options default to off. Header Style: Soft is the iOS 26 default; Hard is the iOS 27 default. Hidden removes the header edge effect entirely."];
@@ -2784,6 +2827,7 @@ typedef NS_ENUM(NSInteger, Tag) {
                 @"Spelling", spellingTitles, ApolloSpellingCurrentStyle() == ApolloSpellingStyleBritish ? 1 : 0,
                 applySpelling);
         }];
+    spelling.visible = ^BOOL { return ApolloAppLanguageIsEnglish(); };
 
     NSArray<NSString *> *trueBlackTitles = @[ @"Off", @"Dark Mode Only", @"Light Mode Only", @"Always" ];
     ApolloSettingsRow *trueBlackKeyboard =
@@ -5827,6 +5871,22 @@ replacementString:(NSString *)string {
     // Read live at gesture time — nothing to tear down.
 }
 
+- (void)floatingPostTabsOutsideSwitchToggled:(UISwitch *)sender {
+    sFloatingPostTabsOutside = sender.isOn;
+    [[NSUserDefaults standardUserDefaults] setBool:sFloatingPostTabsOutside forKey:UDKeyFloatingPostTabsOutside];
+    ApolloFloatingTabsOutsideSettingChanged();
+    if (!sFloatingPostTabsOutside || ApolloFloatingTabsOutsideAllowed()) return;
+    UIAlertController *alert =
+        [UIAlertController alertControllerWithTitle:@"Live Activities Are Off"
+                                            message:@"Turn on Live Activities for Apollo in iOS Settings to see your tabs there."
+                                     preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)devvitPostsSwitchToggled:(UISwitch *)sender {
     sDevvitInteractivePosts = sender.isOn;
     [[NSUserDefaults standardUserDefaults] setBool:sDevvitInteractivePosts forKey:UDKeyDevvitInteractivePosts];
@@ -6668,7 +6728,8 @@ replacementString:(NSString *)string {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceTextEditorSection] ];
 }
 @end
 

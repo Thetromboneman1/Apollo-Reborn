@@ -9,6 +9,8 @@ Everything settings-related lives here. Two distinct layers — pick the right o
 
 The ••• menus' item order/visibility (Interface → Action Menus) is modelled in `src/ApolloActionMenuLayout.{h,m}` and applied by that same action-menu owner — a new tweak row only needs a catalogue entry there (keyed by its spec identifier) to become reorderable/hideable; a native row is catalogued by its Action kind.
 
+The text editor toolbar's button order/visibility (Interface → Customize Editor Toolbar) is modelled in `src/ApolloEditorToolbarLayout.{h,m}`, applied by `src/ApolloEditorToolbar.xm` (classic) and `src/ApolloComposerGlassToolbar.xm` (Liquid Glass). A button a feature adds to that toolbar stays in its place until it gets a catalogue entry there; the entry makes it reorderable/hideable. Host test: `tests/run_editor_toolbar_layout_tests.sh`.
+
 Other native screens have their own single owners: the Settings root and About injections live in `src/settings/ApolloSettings.xm`, the Filters screen in `src/ApolloFiltersBlocksInject.xm`, the Appearance screen (the Theme Manager row plus the switches appended to native sections — Color Flairs, Bold Post Titles) in `src/ApolloThemeManagerIntegration.xm`, and Apollo's "..." action-menu sheet (`_TtC6Apollo16ActionController`, both the Liquid Glass `UIMenu` and the legacy table sheet) in `src/ApolloActionMenu.{h,xm}` — register a row spec in your `%ctor` via `ApolloActionMenuRegister()`, don't `%hook` that class's table methods yourself. One remapper per screen, always.
 
 ## Adding a new tweak setting (the 5-step recipe)
@@ -19,6 +21,23 @@ Other native screens have their own single owners: the Settings root and About i
 4. **Row** — add an `ApolloSettingsRow` to the right screen's `-buildForm`. For a plain toggle that's 5 lines (see any converted screen). Conditional row? Set `.visible` and call `[self visibilityDidChange]` from whatever toggle drives it — never compute indices.
 5. **Consume** — read the `s*` global from your feature module.
 6. **New dot** — list a brand-new row in `ApolloNewSettingsListed()` (`ApolloNewSettings.m`) under `// Next release`, as the row titles tapped from Settings: `[ApolloNewSetting settingAtPath:@[@"Apollo Reborn", @"iPhone Duo", @"Landscape Layout"]]`. Pass `available:` when the row only shows on some devices or builds.
+
+7. **Other languages** — add the row's text to `Resources/AppLanguage-en.json` (see "Text in other languages").
+
+### Text in other languages
+
+Settings → Apollo Reborn → Language shows the whole app in another language, or follows the iPhone. The code stays in plain English: `src/localization/ApolloAppLanguageHooks.xm` swaps each piece of UI text for its translation as it reaches a label, button, menu or Texture node, and code that reads a label back still gets the English. So **never** wrap text in a lookup, and never compare a title with anything but its English.
+
+`Resources/AppLanguage-en.json` lists the app's text (the value is a hint for translators, or `""`), and `Resources/AppLanguage-<code>.json` maps the same keys to a translation. When you add or change text people can see:
+
+1. `python3 scripts/localization/new_strings.py apollo-reborn/main` lists what your branch adds. Add the ones that show on screen to `AppLanguage-en.json`, and drop keys whose text is gone.
+2. Text that changes is a placeholder: `{0}` for words, `{#0}` for a number (`"{#0} comments in r/{1}"` for `%lu comments in r/%@`). A sentence built from two strings is found piece by piece.
+3. Add translations if you can. A key a language doesn't have stays in English, so a missing one never blocks a PR. A number that changes the noun takes plural forms: `{"one": "{#0} Kommentar", "other": "{#0} Kommentare"}` (Russian and Polish also need `few` and `many`).
+4. `tests/run_app_language_tests.sh` checks every file: known keys, the same placeholders, the plural forms.
+
+A label that shows Reddit's words (a title, a username, a subreddit) must not be translated: mark it with `ApolloSpellingSetExcluded(label, YES)`, or list a Texture node in `ApolloUserContentNodes()`. To find gaps in the simulator, launch with `SIMCTL_CHILD_APOLLO_APP_LANGUAGE=pseudo`, which puts `[brackets]` around everything that is translated.
+
+To add a language to the app, add its JSON file and its code to `ApolloAppLanguagesIncluded()`. Every other iPhone language is made on the phone when someone picks it, by translating the English list with Google once.
 
 ### New-setting dots
 

@@ -3,6 +3,7 @@
 #import "ApolloAccountCredentials.h"
 #import "ApolloCommentNavigator.h"
 #import "ApolloCommon.h"
+#import "ApolloEditorToolbar.h"
 #import "ApolloNativeActionMenus.h"
 #import "ApolloProfileMoreMenu.h"
 #import "ApolloNavigationActions.h"
@@ -3355,6 +3356,7 @@ static UIView *ApolloNativeActionMenuSwipeDeleteButton(UIView *view, NSUInteger 
 %hook _TtC6Apollo26ApolloNavigationController
 - (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)flag completion:(void (^)(void))completion {
     ApolloCommentNavigatorPreparePresentation(viewControllerToPresent);
+    ApolloEditorToolbarPrepareMoreSheet(viewControllerToPresent);
     if (!ApolloProfileMoreMenuPreparePresentation((UIViewController *)self, viewControllerToPresent)) return;
     if (ApolloNativeActionMenuPerformPendingDirectAction(viewControllerToPresent)) {
         if (completion) completion();
@@ -3374,6 +3376,7 @@ static UIView *ApolloNativeActionMenuSwipeDeleteButton(UIView *view, NSUInteger 
 
 - (void)presentViewController:(UIViewController *)viewControllerToPresent animated:(BOOL)flag completion:(void (^)(void))completion {
     ApolloCommentNavigatorPreparePresentation(viewControllerToPresent);
+    ApolloEditorToolbarPrepareMoreSheet(viewControllerToPresent);
     if (!ApolloProfileMoreMenuPreparePresentation((UIViewController *)self, viewControllerToPresent)) return;
     if (ApolloNativeActionMenuPerformPendingDirectAction(viewControllerToPresent)) {
         if (completion) completion();

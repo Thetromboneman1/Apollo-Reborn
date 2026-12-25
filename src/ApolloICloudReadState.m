@@ -11,7 +11,7 @@
 #endif
 #import <math.h>
 
-static NSNumber *const kConsentVersion = @1;
+#define kConsentVersion @1
 
 ApolloICloudReadStateConsentStatus ApolloICloudReadStateConsentStatusAtURL(
     NSURL *consentURL, NSString *folderIdentifier) {

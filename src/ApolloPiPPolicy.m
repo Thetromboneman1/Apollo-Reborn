@@ -26,15 +26,22 @@ ApolloPiPConflictAction ApolloPiPConflictActionFor(ApolloPiPSoundConflict mode, 
     }
 }
 
-// GIFs have no sound and no mute button, so never.
-BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent) {
+// GIFs have no sound and no mute button, so never. A card that opened by itself
+// never stops another app's audio.
+BOOL ApolloPiPShouldUnmuteOnOpen(ApolloPiPUnmuteOnOpen mode, BOOL explicitEntry, BOOL gifContent, BOOL otherAppAudio) {
     if (gifContent) return NO;
+    if (otherAppAudio && !explicitEntry) return NO;
     switch (mode) {
         case ApolloPiPUnmuteOnOpenAlways: return YES;
         case ApolloPiPUnmuteOnOpenExplicitOnly: return explicitEntry;
         case ApolloPiPUnmuteOnOpenNever:
         default: return NO;
     }
+}
+
+// A video that made no sound takes nothing from the other app.
+BOOL ApolloPiPMayResumeWithSound(BOOL hadSound, BOOL otherAppAudio) {
+    return !hadSound || !otherAppAudio;
 }
 
 // Only feed-origin cards write the feed's "Remember" memory; comments- and fullscreen-origin taps do not.
@@ -91,7 +98,25 @@ BOOL ApolloPiPYouTubeReportIsFromOwner(NSString *_Nullable owner, NSString *_Nul
     return !owner || [owner isEqualToString:reportKey];
 }
 
+BOOL ApolloPiPYouTubeMovesToCard(BOOL cardEnabled, BOOL inComments, BOOL muted, BOOL unmutedOnly) {
+    return cardEnabled && inComments && !(muted && unmutedOnly);
+}
+
+BOOL ApolloPiPYouTubeGoesOnWhenLeaving(BOOL systemPiPEnabled, BOOL playing, BOOL muted, BOOL inFeed, BOOL unmutedOnly) {
+    return systemPiPEnabled && playing && !(muted && (inFeed || unmutedOnly));
+}
+
+BOOL ApolloPiPIsLeavingApp(NSUInteger deactivationReasons, BOOL hasHomeButton) {
+    const NSUInteger edgeSwipe = 1, systemAnimation = 32;
+    return (deactivationReasons & edgeSwipe) != 0 || (hasHomeButton && deactivationReasons == systemAnimation);
+}
+
 // Stored 0/1 map to their case, anything else (including negatives) falls back to the default, Close PiP.
+BOOL ApolloPiPFeedAppearanceIsGoingBack(NSNumber *coveredByPush, BOOL duoResizing, BOOL pageBeside) {
+    if (duoResizing || pageBeside) return NO;
+    return coveredByPush ? coveredByPush.boolValue : YES;
+}
+
 ApolloPiPSoundConflict ApolloPiPSoundConflictFromStored(NSInteger stored) {
     return (stored == 0 || stored == 1) ? (ApolloPiPSoundConflict)stored : ApolloPiPSoundConflictClosePiP;
 }

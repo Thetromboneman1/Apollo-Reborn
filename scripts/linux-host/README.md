@@ -13,23 +13,40 @@ Mac. `setup.sh` (run as root, safe to repeat) installs:
   that compiles against the above;
 - Theos at `~/theos`, for `logos.pl` (some test runners preprocess `.xm`).
 
-There is no iOS SDK or Swift toolchain, so `make package`, IPAs and the
-simulator still need a Mac. GNUstep differs from Apple's Foundation in places:
+`setup.sh` installs no iOS SDK or Swift toolchain; for `make package` and IPAs
+see "Phone builds" below. The simulator still needs a Mac. GNUstep differs from Apple's Foundation in places:
 a test that passes here is a good sign, not proof. When a test fails only here,
 fill the gap in `compat/` rather than changing the test.
 
 ## Status (validate-downstream's host test runners)
 
-12 of the 15 `tests/run_*_tests.sh` runners in `scripts/validate-downstream.sh`
-pass on Linux, as do its Python and shell checks. Known Linux-only failures,
-which pass in macOS CI:
+All of them pass on Linux, as do its Python and shell checks, and the Repository
+Validation workflow runs them there. Two gaps the tooling covers:
 
-- `run_spelling_tests.sh`: the production check compares a string's class with
-  `object_getClass(@"")`. On GNUstep `@""` is a tagged tiny string while longer
-  literals are `NSConstantString`, so literal detection can't match Apple's.
-- `run_listing_response_tests.sh` and `run_multireddit_expansion_tests.sh`: the
-  test binaries build but hit a GNUstep runtime difference (a tagged small
-  object where an object is expected). Not investigated yet.
+- Logos' internal generator compares selector pointers, which are not unique in
+  libobjc2, so the hooks under test were never installed. The `xcrun` shim
+  compiles a copy that uses `sel_isEqual`.
+- GNUstep packs short strings into the pointer, literal or not. `setup.sh` turns
+  that off for runtime strings, and the prelude's `object_getClass` reports the
+  literal class for packed literals, as on Apple.
 
-Because validate-downstream stops at its first failure, run single runners
-directly on Linux (`bash tests/run_offline_library_tests.sh`).
+## Phone builds
+
+`.github/workflows/phone-build.yml` builds the whole IPA on Linux, and
+`pr-build-ipa.yml` builds the PR test IPAs the same way. The same steps work in a cloud session:
+
+```bash
+export THEOS=~/theos-ios
+scripts/linux-host/setup-ios-toolchain.sh        # about 3 minutes, once
+make -j"$(nproc)" package FINALPACKAGE=1
+scripts/linux-host/build-widgets.sh
+scripts/linux-host/package-phone-ipa.sh base.ipa packages/*.deb out.ipa  # cyan on PATH
+```
+
+- `mactools/` has the few uses of `PlistBuddy`, `plutil` and `vtool` the
+  packaging scripts make.
+- `widget-resources/` holds what only Xcode can compile for the widgets
+  (`Assets.car`, `Info.plist`, App Intents metadata). `build-widgets.sh` stops
+  if their sources have changed; `widget_resource_inputs.py` says how to redo them.
+- The open-source linker takes Foundation's Swift symbols from Foundation, not
+  the iOS 14 and 15 overlay library, so these builds need iOS 16 or later.

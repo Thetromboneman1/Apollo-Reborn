@@ -24,14 +24,18 @@ while [ $# -gt 0 ]; do
 done
 # Logos' substrate generator emits a Mach-O-only `.linker_option` directive
 # that the ELF assembler rejects: compile a copy without it, next to the
-# original so relative includes still resolve.
+# original so relative includes still resolve. Its internal generator finds the
+# method to hook by comparing selector pointers, which only works on Apple's
+# runtime (libobjc2 has one per type encoding): compare with sel_isEqual, or
+# the hooks under test are silently never installed.
 cleanup=()
 for i in "${!args[@]}"; do
     src="${args[$i]}"
     case "$src" in *.m|*.mm|*.c|*.cc|*.cpp) ;; *) continue ;; esac
-    if [ -f "$src" ] && grep -q '\.linker_option' "$src"; then
+    if [ -f "$src" ] && grep -qE '\.linker_option|method_getName\(_methods\[_i\]\) == _cmd' "$src"; then
         copy="${src%.*}.linux.${src##*.}"
-        grep -v '\.linker_option' "$src" > "$copy"
+        sed -e '/\.linker_option/d' \
+            -e 's/method_getName(_methods\[_i\]) == _cmd/sel_isEqual(method_getName(_methods[_i]), _cmd)/' "$src" > "$copy"
         args[$i]="$copy"
         cleanup+=("$copy")
     fi
