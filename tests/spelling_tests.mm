@@ -79,6 +79,8 @@ static const UIControlState UIControlStateDisabled = 2;
 @implementation UIListContentConfiguration
 @end
 
+// Lives in ApolloAppLanguageHooks.xm; only the app-language hooks need it.
+static void ApolloAppLanguageUserContentMarked(__unused id object) {}
 // INSERT_PRODUCTION_SPELLING
 
 static int failures;

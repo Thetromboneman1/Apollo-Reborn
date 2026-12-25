@@ -216,7 +216,7 @@ static void SpellingForgetButtonRewrite(UIButton *button, UIControlState state) 
 
 static void SpellingRememberButtonRewrite(UIButton *button, UIControlState state,
                                          NSString *original, NSString *rewritten) {
-    if (rewritten == original || SpellingIsExcluded(button)) return;
+    if (rewritten == original || ApolloSpellingIsExcluded(button)) return;
     NSDictionary *existing = objc_getAssociatedObject(button, &kApolloSpellingButtonRewritesKey);
     NSMutableDictionary *rewrites = existing ? [existing mutableCopy] : [NSMutableDictionary dictionary];
     rewrites[@(state)] = @[rewritten, original];
@@ -291,7 +291,7 @@ static NSString *SpellingTextForOwner(id owner, NSString *text) {
 // Remember after the original setter: UIKit may forward between its plain and
 // attributed setters internally. A later attributed write still clears this record.
 static void SpellingRememberRewrite(id owner, NSString *original, NSString *rewritten) {
-    if (rewritten != original && !SpellingIsExcluded(owner)) {
+    if (rewritten != original && !ApolloSpellingIsExcluded(owner)) {
         objc_setAssociatedObject(owner, &kApolloSpellingRewriteKey, @[rewritten, original], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
