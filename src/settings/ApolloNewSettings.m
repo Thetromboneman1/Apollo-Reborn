@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #import "ApolloCommon.h"
+#import "ApolloFloatingTabs.h"
 #import "ApolloLiquidGlassIconPicker.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
@@ -19,8 +20,7 @@
 static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
     return @[
         // Next release
-
-        // v4.2.2
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Customize Editor Toolbar" ]],
         [ApolloNewSetting settingAtPath:@[ @"Appearance", @"Theme Manager", @"Holiday" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Interface", @"Search Bars" ]
                               available:^BOOL {
@@ -29,6 +29,8 @@ static NSArray<ApolloNewSetting *> *ApolloNewSettingsListed(void) {
                               }],
         [ApolloNewSetting settingAtPath:@[ @"General", @"Translation", @"Translate Button" ]],
         [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Anime Lookup" ]],
+        [ApolloNewSetting settingAtPath:@[ @"Apollo Reborn", @"Posts & Feeds", @"Show Outside Apollo" ]
+                              available:^BOOL { return sFloatingPostTabs && ApolloFloatingTabsOutsideSupported(); }],
 
         // v4.2.1
         [ApolloNewSetting settingAtPath:@[ @"What's New" ]],

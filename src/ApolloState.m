@@ -31,7 +31,6 @@ BOOL sHolidayLightsEnabled = NO;
 NSInteger sAutomaticBackupIntervalDays = 3;
 NSInteger sAutomaticBackupDestination = 0;
 BOOL sICloudReadStateSyncEnabled = NO;
-BOOL sShowDeletedComments = NO;
 BOOL sTapToRevealDeletedComments = NO;
 BOOL sPassiveDeletedComments = NO;
 BOOL sFeedTextPostThumbnails = YES;
@@ -46,9 +45,10 @@ BOOL sDevvitInteractivePosts = NO;
 BOOL sDevvitFeedWidgets = YES;
 BOOL sAnimeLookup = NO;              // "Look Up Anime" post menu row (ApolloAnimeTrackerMenu.xm)
 BOOL sAnimeTrackerLinks = YES;       // effective default ON via registerDefaults; consulted only while master is on
-BOOL sFloatingPostTabs = NO;         // chat-heads-style floating post tabs (ApolloFloatingTabs.xm)
+BOOL sFloatingPostTabs = NO;         // chat-heads-style floating tabs (ApolloFloatingTabs.xm)
 BOOL sFloatingPostTabsMagnet = YES;  // effective default ON via registerDefaults; consulted only while master is on
 BOOL sFloatingPostTabsPreview = YES; // effective default ON via registerDefaults; hold-to-preview peek cards
+BOOL sFloatingPostTabsOutside = NO;  // tabs in the Dynamic Island / on the Lock Screen (ApolloFloatingTabsActivity.swift)
 NSInteger sPreferredGIFFallbackFormat = 1; // 0=GIF, 1=MP4
 
 NSInteger sReadPostMaxCount = 0;

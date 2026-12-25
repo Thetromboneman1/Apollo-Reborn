@@ -242,6 +242,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloComposerLayout.xm \
     $(SRC_DIR)/ApolloComposerMentionGuard.xm \
     $(SRC_DIR)/ApolloPostComposerStyle.xm \
+    $(SRC_DIR)/ApolloEditorToolbar.xm \
+    $(SRC_DIR)/ApolloEditorToolbarLayout.m \
     $(SRC_DIR)/ApolloMarkdownBodyCleanup.xm \
     $(SRC_DIR)/ApolloSpoilerReveal.m \
     $(SRC_DIR)/ApolloSpoilerRevealCopies.xm \
@@ -265,6 +267,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloMediaAutoplay.m \
     $(SRC_DIR)/ApolloVideoVisibility.m \
     $(SRC_DIR)/ApolloCommentsCollapse.xm \
+    $(SRC_DIR)/ApolloListRowTap.xm \
     $(SRC_DIR)/ApolloCommentHeaderLayout.xm \
     $(SRC_DIR)/ApolloMaintainerTint.m \
     $(SRC_DIR)/ApolloFindInComments.xm \
@@ -398,6 +401,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloVideoUnmute.xm \
     $(SRC_DIR)/ApolloFeedVideoScrubber.xm \
     $(SRC_DIR)/ApolloFeedVideoScrolling.xm \
+    $(SRC_DIR)/ApolloVideoStartBuffer.m \
+    $(SRC_DIR)/ApolloVideoStartBufferHooks.xm \
     $(SRC_DIR)/ApolloForwardSwipeExpiry.xm \
     $(SRC_DIR)/ApolloForwardSwipeCancellation.xm \
     $(SRC_DIR)/ApolloVideoSwipeFix.xm \
@@ -419,6 +424,10 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloAnimeLookupViewController.m \
     $(SRC_DIR)/ApolloAnimeTrackerMenu.xm \
     $(SRC_DIR)/ApolloFloatingTabsCrests.m \
+    $(SRC_DIR)/ApolloFloatingTabsCrestFace.m \
+    $(SRC_DIR)/ApolloFloatingTabsActivity.swift \
+    $(SRC_DIR)/ApolloFloatingTabsFaceStrip.swift \
+    widgets/Sources/FloatingTabsActivity.swift \
     $(SRC_DIR)/ApolloMediaPreviewErrorFix.xm \
     $(SRC_DIR)/ApolloRedgifsMissingDuration.m \
     $(SRC_DIR)/ApolloRedgifsFailureReason.m \
@@ -560,6 +569,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/settings/ApolloSubredditLayoutViewController.m \
     $(SRC_DIR)/settings/ApolloSubredditSectionsViewController.m \
     $(SRC_DIR)/settings/ApolloActionMenuSettingsViewController.m \
+    $(SRC_DIR)/settings/ApolloEditorToolbarSettingsViewController.m \
+    $(SRC_DIR)/settings/ApolloReorderItemCell.m \
     $(SRC_DIR)/settings/ApolloAISettingsViewController.m \
     $(SRC_DIR)/settings/ApolloDeletedCommentsSettingsViewController.m \
     $(SRC_DIR)/settings/ApolloKagiSessionLinkViewController.m \
@@ -638,6 +649,9 @@ ApolloReborn_LDFLAGS += -weak_framework _Translation_SwiftUI
 # iOS 15. Keep the established iOS 14 target buildable while treating every
 # other warning as an error; runtime availability guards remain authoritative.
 ApolloReborn_CFLAGS = -fobjc-arc -Wno-error=\#warnings -Wno-error=unguarded-availability-new -Wno-error=deprecated-declarations -Wno-module-import-in-extern-c -I$(THEOS_PROJECT_DIR)/$(SRC_DIR) -I$(THEOS_PROJECT_DIR)/liquid-glass/generated -I$(THEOS_PROJECT_DIR)/$(THEME_GALLERY_DIR)/generated -I$(THEOS_PROJECT_DIR)/$(WHATS_NEW_DIR)/generated -I$(THEOS_PROJECT_DIR)/$(MODULES_DIR) -I$(THEOS_PROJECT_DIR)/$(SSZIPARCHIVE_DIR) -I$(THEOS_PROJECT_DIR)/$(SSZIPARCHIVE_DIR)/minizip -DHAVE_ARC4RANDOM_BUF -DHAVE_ICONV -DHAVE_INTTYPES_H -DHAVE_PKCRYPT -DHAVE_STDINT_H -DHAVE_WZAES -DHAVE_ZLIB -DZLIB_COMPAT
+# widgets/Sources/FloatingTabsActivity.swift is compiled into the tweak and the
+# widget extension; only the tweak has to weak-link what it imports.
+ApolloReborn_SWIFTFLAGS += -DAPOLLO_TWEAK
 
 # KSCrash include paths (public `include/` dirs plus module roots for private
 # headers and the Monitors subdir). KSCRASH_NAMESPACE suffixes every public
