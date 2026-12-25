@@ -5,7 +5,7 @@ cloud. A Claude cloud session (or the Actions page) asks for a build; GitHub's
 Linux runners build it; a cloud-only signing certificate signs it; an install
 page on Cloudflare serves it. No Mac is involved, neither CornMB nor GitHub's
 Mac runners, which can be out of capacity. The Linux build is for iOS 16 and
-later; releases still come from `build-ipa.yml` on a Mac runner.
+later; releases still come from `release-ipa-variants.yml` on a Mac runner.
 
 | Piece | Where | What it does |
 |---|---|---|

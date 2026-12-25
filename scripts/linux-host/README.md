@@ -20,24 +20,20 @@ fill the gap in `compat/` rather than changing the test.
 
 ## Status (validate-downstream's host test runners)
 
-12 of the 15 `tests/run_*_tests.sh` runners in `scripts/validate-downstream.sh`
-pass on Linux, as do its Python and shell checks. Known Linux-only failures,
-which pass in macOS CI:
+All of them pass on Linux, as do its Python and shell checks, and the Repository
+Validation workflow runs them there. Two gaps the tooling covers:
 
-- `run_spelling_tests.sh`: the production check compares a string's class with
-  `object_getClass(@"")`. On GNUstep `@""` is a tagged tiny string while longer
-  literals are `NSConstantString`, so literal detection can't match Apple's.
-- `run_listing_response_tests.sh` and `run_multireddit_expansion_tests.sh`: the
-  test binaries build but hit a GNUstep runtime difference (a tagged small
-  object where an object is expected). Not investigated yet.
-
-Because validate-downstream stops at its first failure, run single runners
-directly on Linux (`bash tests/run_offline_library_tests.sh`).
+- Logos' internal generator compares selector pointers, which are not unique in
+  libobjc2, so the hooks under test were never installed. The `xcrun` shim
+  compiles a copy that uses `sel_isEqual`.
+- GNUstep packs short strings into the pointer, literal or not. `setup.sh` turns
+  that off for runtime strings, and the prelude's `object_getClass` reports the
+  literal class for packed literals, as on Apple.
 
 ## Phone builds
 
-`.github/workflows/phone-build.yml` builds the whole IPA on Linux. The same
-steps work in a cloud session:
+`.github/workflows/phone-build.yml` builds the whole IPA on Linux, and
+`pr-build-ipa.yml` builds the PR test IPAs the same way. The same steps work in a cloud session:
 
 ```bash
 export THEOS=~/theos-ios

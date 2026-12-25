@@ -16,6 +16,17 @@ typedef unsigned int qos_class_t;
 #endif
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
+// On Apple every string literal has one class, which runtime strings don't
+// share. Here short literals are packed (GSTinyString; setup.sh keeps runtime
+// strings from being), so report the class longer literals have.
+static inline Class apollo_object_getClass(id object) {
+    Class cls = object_getClass(object);
+    static Class tiny, literal;
+    if (!literal) { tiny = objc_getClass("GSTinyString"); literal = objc_getClass("NSConstantString"); }
+    return cls && cls == tiny ? literal : cls;
+}
+#define object_getClass(object) apollo_object_getClass(object)
 #undef NS_UNAVAILABLE
 #define NS_UNAVAILABLE __attribute__((unavailable))
 // Toll-free bridging for the few CFString calls the tests make; the CFString

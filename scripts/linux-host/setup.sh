@@ -8,8 +8,8 @@
 #   * a small compat library + prelude header for the Foundation APIs GNUstep
 #     lacks (scripts/linux-host/compat), and CommonCrypto's digests on OpenSSL;
 #   * an `xcrun` shim in /usr/local/bin that compiles against all of that;
-#   * Theos at ~/theos (logos.pl and makefiles only: there is no iOS SDK or
-#     Swift toolchain here, so `make package`, IPAs and the simulator need a Mac).
+#   * Theos at $THEOS, or ~/theos, unless it is there already (for logos.pl; the
+#     iOS SDK and Swift toolchain come from setup-ios-toolchain.sh).
 #
 # GNUstep is close to Apple's Foundation but not identical: a test that passes
 # here is a good sign, not a guarantee. Run as root; safe to run again.
@@ -19,6 +19,7 @@ PREFIX=/opt/gnustep
 SRC=/opt/src
 export CC=clang CXX=clang++
 
+apt-get update -qq
 apt-get install -y -qq cmake ninja-build libffi-dev libxml2-dev libgnutls28-dev libicu-dev \
     libcurl4-gnutls-dev libxslt1-dev libssl-dev zlib1g-dev pkg-config libclang-rt-18-dev >/dev/null
 
@@ -47,6 +48,11 @@ fi
 
 if [ ! -f "$PREFIX/lib/libgnustep-base.so" ]; then
     clone https://github.com/gnustep/libs-base.git libs-base base-1_31_1
+    # GNUstep packs short strings into the pointer just as the compiler packs
+    # short literals, so the two can't be told apart; on Apple they can. Only
+    # literals stay packed (ApolloLinuxPrelude.h gives those the literal class).
+    sed -i 's/useTinyStrings = objc_registerSmallObjectClass_np/objc_registerSmallObjectClass_np/' \
+        "$SRC/libs-base/Source/GSString.m"
     # GNUstep.sh reads unset variables.
     (cd "$SRC/libs-base" && set +u && . "$PREFIX/share/GNUstep/Makefiles/GNUstep.sh" &&
      CPPFLAGS="-I$PREFIX/include" LDFLAGS="-L$PREFIX/lib -Wl,-rpath,$PREFIX/lib" \
@@ -70,6 +76,7 @@ clang -c -O2 -fPIC "$HERE/compat/asan_defaults.c" -o "$PREFIX/lib/apollo_asan_de
 echo "$PREFIX/lib" > /etc/ld.so.conf.d/gnustep.conf && ldconfig
 install -m 0755 "$HERE/xcrun" /usr/local/bin/xcrun
 
-[ -d "$HOME/theos" ] || git clone -q --recursive --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+THEOS="${THEOS:-$HOME/theos}"
+[ -d "$THEOS" ] || git clone -q --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
 
-echo "Apollo-Reborn Linux host tooling ready (GNUstep in $PREFIX, Theos in $HOME/theos)"
+echo "Apollo-Reborn Linux host tooling ready (GNUstep in $PREFIX, Theos in $THEOS)"
