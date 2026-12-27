@@ -71,6 +71,7 @@
 #import "ApolloSearchLandingViewController.h"
 #import "ApolloSearchRecents.h"
 #import "ApolloSearchLandingPreferences.h"
+#import "ApolloSearchOver18Offer.h"
 #import "ApolloSwiftRuntime.h"
 #import "ApolloGoogleSearchTab.h"
 #import "ApolloState.h"
@@ -604,6 +605,7 @@ static void ApolloSearchTabScheduleLandingUpdate(UIViewController *vc) {
     ApolloSearchTabRefreshChangedTrending(self);
     ApolloSearchTabUpdateLanding(self);
     [ApolloSearchTabLanding(self) refreshTheme];
+    ApolloSearchOver18OfferIfHidden(self);
 }
 
 - (void)viewDidLayoutSubviews {

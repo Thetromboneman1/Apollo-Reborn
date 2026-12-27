@@ -29,13 +29,10 @@ route_helpers = '\n'.join([
 classification = s.split('#pragma mark - Path classification', 1)[1].split('// Whitelist a write', 1)[0]
 guard = s.split('static BOOL ApolloWebJSONPathExpectsListingDictionary', 1)[1].split('#pragma mark - Invited-moderators', 1)[0]
 guard = 'static BOOL ApolloWebJSONPathExpectsListingDictionary' + guard
-identity = (root / 'src/ApolloWebJSONIdentity.xm').read_text()
-start = identity.index('static BOOL ApolloClientAccountShowsOver18(')
-over18 = identity[start:identity.index('\n}', start) + 2]
 hooks = (root / 'src/ApolloWebJSONIdentity.xm').read_text().split('// Validate at the request completion boundary', 1)[1].split('%hook RDKResponseSerializer', 1)[0]
 hooks = hooks[hooks.index('%hook RDKClient'):]
 test = (root / 'tests/listing_response_tests.m').read_text()
-(output / 'ListingResponse.xm').write_text(test.replace('// PRODUCTION_HELPERS', route_helpers + '\n' + classification + guard).replace('// PRODUCTION_OVER18', over18).replace('// PRODUCTION_HOOK', hooks + '\n%ctor { %init; }\n'))
+(output / 'ListingResponse.xm').write_text(test.replace('// PRODUCTION_HELPERS', route_helpers + '\n' + classification + guard).replace('// PRODUCTION_HOOK', hooks + '\n%ctor { %init; }\n'))
 PYGEN
 perl "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$build/ListingResponse.xm" > "$build/ListingResponse.mm"
 xcrun --sdk macosx clang++ -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-unused-function \

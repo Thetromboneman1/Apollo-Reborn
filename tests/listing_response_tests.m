@@ -41,17 +41,9 @@ static void ApolloSubscriptionWalkDeliver(NSString *walkUsername, ApolloSubscrip
     deliver();
 }
 static id nextObject;
-static id lastParameters;
 static NSError *nextError;
 static NSHTTPURLResponse *nextResponse;
-// The account object: RedditKit reads over18 from over_18 in /api/v1/me.
-@interface TestUser : NSObject
-@property (nonatomic, getter=isOver18) BOOL over18;
-@end
-@implementation TestUser
-@end
 @interface RDKClient : NSObject
-@property (nonatomic, strong) TestUser *currentUser;
 - (id)taskWithMethod:(NSString *)method path:(NSString *)path parameters:(id)parameters completion:(Completion)completion;
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(id)completionHandler;
 - (id)addFriendWithUsername:(id)username completion:(id)completion;
@@ -59,8 +51,7 @@ static NSHTTPURLResponse *nextResponse;
 @end
 @implementation RDKClient
 - (id)taskWithMethod:(NSString *)method path:(NSString *)path parameters:(id)parameters completion:(Completion)completion {
-    (void)method; (void)path;
-    lastParameters = parameters;
+    (void)method; (void)path; (void)parameters;
     if (completion) completion(nextResponse, nextObject, nextError);
     return @"task";
 }
@@ -107,7 +98,6 @@ static void ApolloWebJSONLogRouteOutcomeOnce(NSString *method, NSString *path, N
 }
 static void ApolloWebJSONShowRoutesBlockedToastOnce(void) {}
 static NSString *ApolloWebJSONRouteStatusSummary(void) { return @"test"; }
-// PRODUCTION_OVER18
 // PRODUCTION_HOOK
 
 static void Check(BOOL condition, NSString *message) {
@@ -272,28 +262,6 @@ int main(void) {
             (void)response; Check(object == nil && error.code == 1420, @"nil without an error reports a failed load");
         }]; checks++;
         Check([[client taskWithMethod:@"GET" path:@"subreddits/mine/moderator.json" parameters:nil completion:nil] isEqual:@"task"], @"nil completion forwarded");
-        // API-key searches ask for NSFW results when the client's own account has
-        // 18+ content on (ApolloSearchOver18.h). The path and query stay.
-        nextObject = @{@"data": @{@"children": @[]}};
-        Completion ignore = ^(NSHTTPURLResponse *response, id object, NSError *error) { (void)response; (void)object; (void)error; };
-        NSDictionary *query = @{@"q": @"cats", @"sort": @"relevance"};
-        NSDictionary *asked = @{@"q": @"cats", @"sort": @"relevance", @"include_over_18": @"on"};
-        TestUser *user = [TestUser new];
-        for (NSString *path in @[@"search.json", @"r/ios/search.json", @"subreddits/search.json?q=cats"]) {
-            client.currentUser = nil;
-            [client taskWithMethod:@"GET" path:path parameters:query completion:ignore];
-            Check([lastParameters isEqual:query], @"signed-out search untouched");
-            client.currentUser = user;
-            user.over18 = NO;
-            [client taskWithMethod:@"GET" path:path parameters:query completion:ignore];
-            Check([lastParameters isEqual:query], @"18+ off: search untouched");
-            user.over18 = YES;
-            [client taskWithMethod:@"GET" path:path parameters:query completion:ignore];
-            Check([lastParameters isEqual:asked], @"18+ on: search asks for NSFW results");
-            checks += 3;
-        }
-        [client taskWithMethod:@"GET" path:@"r/ios/hot.json" parameters:query completion:ignore];
-        Check([lastParameters isEqual:query], @"feeds untouched"); checks++;
         NSLog(@"PASS: %lu listing response cases plus nil completion", (unsigned long)checks);
     }
 }

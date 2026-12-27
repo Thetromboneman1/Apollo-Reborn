@@ -521,6 +521,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWebJSONFriends.m \
     $(SRC_DIR)/ApolloWebJSONRoutes.m \
     $(SRC_DIR)/ApolloSearchOver18.m \
+    $(SRC_DIR)/ApolloSearchOver18Offer.m \
     $(SRC_DIR)/ApolloWebJSONBudget.m \
     $(SRC_DIR)/ApolloRateLimitMeter.m \
     $(SRC_DIR)/ApolloWebJSONRouteUpdates.m \

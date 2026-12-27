@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixes
 
-- Ask Reddit for **NSFW** results in post and subreddit **search** on API-key accounts with 18+ content turned on, instead of leaving them out
+- Offer to turn on Reddit's hidden **NSFW in search** account setting from the **Search** tab when it keeps NSFW subreddits and posts out of the results (API-key accounts)
 
 ## [v4.3.0] - 2026-12-24
 

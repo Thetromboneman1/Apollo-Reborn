@@ -182,13 +182,6 @@ static NSString *ApolloWebJSONClientUsername(RDKClient *client) {
     return [username isKindOfClass:[NSString class]] && username.length > 0 ? username.lowercaseString : nil;
 }
 
-// The 18+ setting of the client's own account (over_18 in /api/v1/me), NO for an
-// anonymous client.
-static BOOL ApolloClientAccountShowsOver18(RDKClient *client) {
-    @try { return [[(id)client valueForKeyPath:@"currentUser.over18"] boolValue]; }
-    @catch (__unused NSException *e) { return NO; }
-}
-
 static BOOL ApolloWebJSONClientIsAppOnly(RDKClient *client) {
     if (!client) return NO;
     @try { return [[(id)client valueForKey:@"usesApplicationOnlyOAuth"] boolValue]; }
@@ -1305,13 +1298,6 @@ static BOOL ApolloSubscriptionWalkShouldStoreList(RDKUser *user, ApolloSubscript
     // API-key accounts: /api/info and /api/morechildren go by their /.json form
     // once oauth.reddit.com refused their usual path this launch (below).
     if (!keylessClient) requestPath = ApolloOAuthReadPathToSend(requestMethod, requestPath);
-    // API-key accounts: post and subreddit search ask for NSFW results when the
-    // account's 18+ setting is on (ApolloSearchOver18.h).
-    if (!keylessClient && ApolloWebJSONRequestIsSearchRead(requestMethod, requestPath)) {
-        BOOL showsOver18 = ApolloClientAccountShowsOver18(self);
-        parameters = ApolloSearchParametersIncludingOver18(requestMethod, requestPath, parameters, showsOver18);
-        ApolloLog(@"[SearchOver18] %@: account 18+ setting %@", ApolloWebJSONRoutePathPattern(requestPath), showsOver18 ? @"on" : @"off");
-    }
     ApolloWebJSONCheckAccountSession(username);
     // API-Key-Free account listings: 100 per page (ApolloWebJSONParametersForAccountRead).
     parameters = ApolloWebJSONParametersForAccountRead(username, requestMethod, requestPath, parameters);
@@ -1396,6 +1382,12 @@ static BOOL ApolloSubscriptionWalkShouldStoreList(RDKUser *user, ApolloSubscript
         // about.json) says whether it's suspended (ApolloAccountSuspension.h).
         // Any other read is turned away on its path, before its body is looked at.
         if (!error && response.statusCode == 200) ApolloAccountSuspensionNoteResponse(ownUsername, requestMethod, requestPath, object);
+        // How many results a search got, and how many are NSFW: tells an account
+        // setting apart from Reddit withholding them (ApolloSearchOver18.h).
+        NSString *searchSummary = ApolloSearchOver18ResultSummary(requestMethod, requestPath, object);
+        if (searchSummary) {
+            ApolloLog(@"[SearchOver18] %@: HTTP %ld, %@", ApolloWebJSONRoutePathPattern(requestPath), (long)response.statusCode, searchSummary);
+        }
         id guarded = ApolloWebJSONGuardListingTaskResponse(requestMethod, requestPath, response, object, &error);
         // Only a malformed (non-dictionary) body is a reason to check the
         // session; a refused one (a 429's error JSON) is just a failed load.
