@@ -80,6 +80,7 @@
 #import "ApolloAccountSuspension.h"
 #import "ApolloReduceRateLimiting.h"
 #import "ApolloAllPlusNSFW.h"
+#import "ApolloSearchOver18.h"
 #import "ApolloSubscriptionRefreshGuard.h"
 
 // Minimal surface of Apollo's RedditKit classes used here. Real definitions live
@@ -179,6 +180,13 @@ static NSString *ApolloWebJSONClientUsername(RDKClient *client) {
     @try { username = [user valueForKey:@"username"]; }
     @catch (__unused NSException *e) { return nil; }
     return [username isKindOfClass:[NSString class]] && username.length > 0 ? username.lowercaseString : nil;
+}
+
+// The 18+ setting of the client's own account (over_18 in /api/v1/me), NO for an
+// anonymous client.
+static BOOL ApolloClientAccountShowsOver18(RDKClient *client) {
+    @try { return [[(id)client valueForKeyPath:@"currentUser.over18"] boolValue]; }
+    @catch (__unused NSException *e) { return NO; }
 }
 
 static BOOL ApolloWebJSONClientIsAppOnly(RDKClient *client) {
@@ -1297,6 +1305,13 @@ static BOOL ApolloSubscriptionWalkShouldStoreList(RDKUser *user, ApolloSubscript
     // API-key accounts: /api/info and /api/morechildren go by their /.json form
     // once oauth.reddit.com refused their usual path this launch (below).
     if (!keylessClient) requestPath = ApolloOAuthReadPathToSend(requestMethod, requestPath);
+    // API-key accounts: post and subreddit search ask for NSFW results when the
+    // account's 18+ setting is on (ApolloSearchOver18.h).
+    if (!keylessClient && ApolloWebJSONRequestIsSearchRead(requestMethod, requestPath)) {
+        BOOL showsOver18 = ApolloClientAccountShowsOver18(self);
+        parameters = ApolloSearchParametersIncludingOver18(requestMethod, requestPath, parameters, showsOver18);
+        ApolloLog(@"[SearchOver18] %@: account 18+ setting %@", ApolloWebJSONRoutePathPattern(requestPath), showsOver18 ? @"on" : @"off");
+    }
     ApolloWebJSONCheckAccountSession(username);
     // API-Key-Free account listings: 100 per page (ApolloWebJSONParametersForAccountRead).
     parameters = ApolloWebJSONParametersForAccountRead(username, requestMethod, requestPath, parameters);

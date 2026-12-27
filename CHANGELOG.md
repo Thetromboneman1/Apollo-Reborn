@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - Add **TrollStore** to the in-app update chooser for existing TrollStore installations, with an in-place IPA hand-off.
 
+### Fixes
+
+- Ask Reddit for **NSFW** results in post and subreddit **search** on API-key accounts with 18+ content turned on, instead of leaving them out
+
 ## [v4.3.0] - 2026-12-24
 
 ### Features
