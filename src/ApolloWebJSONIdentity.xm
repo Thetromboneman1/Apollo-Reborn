@@ -80,6 +80,7 @@
 #import "ApolloAccountSuspension.h"
 #import "ApolloReduceRateLimiting.h"
 #import "ApolloAllPlusNSFW.h"
+#import "ApolloSearchOver18.h"
 #import "ApolloSubscriptionRefreshGuard.h"
 
 // Minimal surface of Apollo's RedditKit classes used here. Real definitions live
@@ -1381,6 +1382,12 @@ static BOOL ApolloSubscriptionWalkShouldStoreList(RDKUser *user, ApolloSubscript
         // about.json) says whether it's suspended (ApolloAccountSuspension.h).
         // Any other read is turned away on its path, before its body is looked at.
         if (!error && response.statusCode == 200) ApolloAccountSuspensionNoteResponse(ownUsername, requestMethod, requestPath, object);
+        // How many results a search got, and how many are NSFW: tells an account
+        // setting apart from Reddit withholding them (ApolloSearchOver18.h).
+        NSString *searchSummary = ApolloSearchOver18ResultSummary(requestMethod, requestPath, object);
+        if (searchSummary) {
+            ApolloLog(@"[SearchOver18] %@: HTTP %ld, %@", ApolloWebJSONRoutePathPattern(requestPath), (long)response.statusCode, searchSummary);
+        }
         id guarded = ApolloWebJSONGuardListingTaskResponse(requestMethod, requestPath, response, object, &error);
         // Only a malformed (non-dictionary) body is a reason to check the
         // session; a refused one (a 429's error JSON) is just a failed load.

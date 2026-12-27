@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #import "ApolloWebJSONRoutes.h"
+#import "ApolloSearchOver18.h"
 #define ApolloLog(...) do { if (NO) NSLog(__VA_ARGS__); } while (0)
 // PRODUCTION_HELPERS
 
