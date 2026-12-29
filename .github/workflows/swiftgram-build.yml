@@ -1,0 +1,288 @@
+name: Swiftgram build
+
+# Builds the Swiftgram fork, signs it with the existing cloud certificate and
+# publishes it to its own install page. Apollo's own workflows aren't involved.
+#   1. Linux: check 1Password and Apple, make the signing files.
+#   2. Mac: compile only. Swiftgram needs Xcode 27, so this can't run on Linux.
+#      No signing material reaches this machine, and the 1Password token only
+#      the step that decrypts the build configuration, before any of
+#      Swiftgram's code is there.
+#   3. Linux: sign, verify and (in release mode) publish.
+# Artifacts and logs of a public repository are public, so what passes between
+# the jobs is encrypted (cloud/swiftgram/handoff.py).
+#
+# Start it by pushing a change to .github/cloud-requests/swiftgram-build.json
+# on any branch but main:
+#   mode    "check": placeholder Telegram keys, signs but publishes nothing.
+#           "release": real keys from 1Password, publishes the install page.
+#   commit  full SHA in Thetromboneman1/Swiftgram-iOS to build
+#   note    shown on the install page
+
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['.github/cloud-requests/swiftgram-build.json']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swiftgram-build
+  cancel-in-progress: false
+
+env:
+  OP_VERSION: 2.30.3
+  OP_SHA256: a16307ebcecb40fd091d7a6ff4f0c380c3c0897c4f4616de2c5d285e57d5ee28
+  RCODESIGN_VERSION: 0.29.0
+  RCODESIGN_SHA256: dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+  APOLLO_CLOUD_VAULT: Apollo Cloud
+
+jobs:
+  prepare:
+    name: Check keys and prepare
+    if: github.repository == 'Thetromboneman1/Apollo-Reborn'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      mode: ${{ steps.request.outputs.mode }}
+      commit: ${{ steps.request.outputs.commit }}
+      build_number: ${{ steps.request.outputs.build_number }}
+      pubkey: ${{ steps.seal.outputs.pubkey }}
+      config: ${{ steps.seal.outputs.config }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Read the request
+        id: request
+        run: |
+          set -euo pipefail
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, time
+          r = json.load(open(".github/cloud-requests/swiftgram-build.json"))
+          assert r["mode"] in ("check", "release"), "mode must be check or release"
+          assert re.fullmatch(r"[0-9a-f]{40}", r["commit"]), "commit must be a full SHA"
+          print(f"mode={r['mode']}\ncommit={r['commit']}\nbuild_number={int(time.time())}")
+          PY
+
+      - name: Install 1Password CLI, rcodesign and Python crypto
+        run: bash cloud/swiftgram/install_tools.sh
+
+      - name: Make the build configuration
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+          MODE: ${{ steps.request.outputs.mode }}
+        run: |
+          set -euo pipefail
+          args=(telegram-config --out "$RUNNER_TEMP/config.json")
+          if [[ "$MODE" == check ]]; then args+=(--placeholder); fi
+          python cloud/swiftgram/signing.py "${args[@]}"
+
+      - name: Check the certificate and profiles
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+        run: python cloud/swiftgram/signing.py prepare --out-dir "$RUNNER_TEMP/signing"
+
+      - name: Encrypt the build configuration
+        id: seal
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+        run: |
+          set -euo pipefail
+          pubkey="$(python cloud/swiftgram/handoff.py pubkey)"
+          python cloud/swiftgram/handoff.py seal --pubkey "$pubkey" "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/config.enc"
+          {
+            echo "pubkey=$pubkey"
+            echo "config=$(base64 -w0 "$RUNNER_TEMP/config.enc")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/config.json"
+
+  compile:
+    name: Compile on Xcode 27
+    needs: prepare
+    runs-on: xcode-27
+    timeout-minutes: 355
+    env:
+      MODE: ${{ needs.prepare.outputs.mode }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: scripts-checkout
+          sparse-checkout: cloud/swiftgram
+          persist-credentials: false
+          submodules: false
+
+      - name: Decrypt the build configuration
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+          CONFIG: ${{ needs.prepare.outputs.config }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
+          printf '%s' "$CONFIG" | base64 -d > "$RUNNER_TEMP/config.enc"
+          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py open \
+            "$RUNNER_TEMP/config.enc" "$RUNNER_TEMP/config.json"
+          if [[ "$MODE" == release ]]; then
+            python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print("::add-mask::"+c["api_id"]); print("::add-mask::"+c["api_hash"])' "$RUNNER_TEMP/config.json"
+          fi
+
+      - name: Check out Swiftgram
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Thetromboneman1/Swiftgram-iOS
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: swiftgram
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore compiled files
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/swiftgram-bazel-cache
+          key: swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
+          restore-keys: |
+            swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-
+            swiftgram-xcode27-
+
+      - name: Compile
+        id: compile
+        working-directory: swiftgram
+        run: |
+          set -euo pipefail
+          sw_vers; xcodebuild -version; sysctl -n hw.ncpu hw.memsize; df -h /
+          python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile_inputs.py" "$RUNNER_TEMP/stand-in"
+          # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
+          echo 'build --features=disable_legacy_signing' >> "$HOME/.bazelrc"
+          echo 'build --curses=no --color=no --show_progress_rate_limit=60' >> "$HOME/.bazelrc"
+          log="$RUNNER_TEMP/build.log"
+          python3 build-system/Make/Make.py --overrideXcodeVersion \
+            --bazelUserRoot="$HOME/swiftgram-bazel-root" --cacheDir="$HOME/swiftgram-bazel-cache" \
+            build --continueOnError --configurationPath="$RUNNER_TEMP/config.json" \
+            --codesigningInformationPath="$RUNNER_TEMP/stand-in" \
+            --buildNumber="$BUILD_NUMBER" --configuration=release_arm64 > "$log" 2>&1 &
+          build=$!
+          # Stop early enough to save what was compiled; the next run carries on from there.
+          (
+            sleep 18600
+            echo "::error title=Compile::Out of time. Run it again to carry on from the saved files."
+            pkill -TERM -f 'swiftgram-bazel-root.* build' || true
+            sleep 90
+            pkill -KILL -f swiftgram-bazel-root || true
+          ) &
+          timer=$!
+          tail -f "$log" | grep --line-buffered -E '^\[[0-9,]+ / |^INFO: (Elapsed|Build)|ERROR:|error:' &
+          progress=$!
+          status=0
+          wait "$build" || status=$?
+          pkill -P "$timer" || true
+          kill "$timer" "$progress" 2>/dev/null || true
+          pkill -f "tail -f $log" || true
+          df -h /; du -sh "$HOME/swiftgram-bazel-cache" || true
+          if (( status != 0 )); then
+            echo "== Errors"
+            grep -E 'error:|ERROR:|FAILED' "$log" | sort -u | cut -c1-600 | head -200 || true
+            echo "== End of the log"
+            tail -60 "$log" | cut -c1-2000
+            exit "$status"
+          fi
+          cp bazel-bin/Telegram/Swiftgram.ipa "$RUNNER_TEMP/Swiftgram.ipa"
+          ls -l "$RUNNER_TEMP/Swiftgram.ipa"
+
+      # Only a check run saves: its files hold placeholder keys, and caches of a public repository aren't private.
+      - name: Save compiled files
+        if: always() && steps.compile.outcome != 'skipped' && needs.prepare.outputs.mode == 'check'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/swiftgram-bazel-cache
+          key: swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
+
+      - name: Encrypt the unsigned app
+        env:
+          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py seal \
+            --pubkey "$PUBKEY" "$RUNNER_TEMP/Swiftgram.ipa" "$RUNNER_TEMP/swiftgram-unsigned.enc"
+
+      - name: Upload the encrypted app
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swiftgram-unsigned-encrypted
+          path: ${{ runner.temp }}/swiftgram-unsigned.enc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Remove the build configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/Swiftgram.ipa"
+
+  sign:
+    name: Sign and publish
+    needs: [prepare, compile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      MODE: ${{ needs.prepare.outputs.mode }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install 1Password CLI, rcodesign and Python crypto
+        run: bash cloud/swiftgram/install_tools.sh
+
+      - name: Download the encrypted app
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: swiftgram-unsigned-encrypted
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Decrypt the app
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+        run: |
+          python cloud/swiftgram/handoff.py open \
+            "$RUNNER_TEMP/unsigned/swiftgram-unsigned.enc" "$RUNNER_TEMP/unsigned/Swiftgram.ipa"
+
+      - name: Get the certificate and profiles
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+        run: python cloud/swiftgram/signing.py prepare --out-dir "$RUNNER_TEMP/signing"
+
+      - name: Sign
+        run: |
+          python cloud/swiftgram/signing.py sign --ipa "$RUNNER_TEMP/unsigned/Swiftgram.ipa" \
+            --signing-dir "$RUNNER_TEMP/signing" --out "$RUNNER_TEMP/Swiftgram-signed.ipa"
+
+      - name: Verify every signature
+        run: python scripts/cloud/check_signed.py "$RUNNER_TEMP/Swiftgram-signed.ipa" --apple
+
+      - name: Verify Swiftgram's certificate, push and profiles
+        run: python cloud/swiftgram/signing.py verify --ipa "$RUNNER_TEMP/Swiftgram-signed.ipa" --signing-dir "$RUNNER_TEMP/signing"
+
+      - name: Publish to Swiftgram's install page
+        if: needs.prepare.outputs.mode == 'release'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+        run: |
+          set -euo pipefail
+          note="$(python -c 'import json; print(str(json.load(open(".github/cloud-requests/swiftgram-build.json")).get("note",""))[:160])')"
+          python cloud/swiftgram/install_page.py publish --ipa "$RUNNER_TEMP/Swiftgram-signed.ipa" \
+            --build-id "${GITHUB_RUN_NUMBER}-${COMMIT::7}" --note "$note" --url-file "$RUNNER_TEMP/install-url.txt"
+          echo "Install page: $(cat "$RUNNER_TEMP/install-url.txt")" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/Swiftgram-signed.ipa"
