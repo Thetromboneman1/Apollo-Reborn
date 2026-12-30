@@ -104,9 +104,11 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/config.json"
 
   compile:
-    name: Compile on Xcode 27
+    name: Compile on an Intel Mac
     needs: prepare
-    runs-on: xcode-27
+    # GitHub's Xcode 27 Macs are rarely free, so the queue drops the job. Its Intel Macs start in seconds and stop
+    # at Xcode 26.6.
+    runs-on: macos-26-intel
     timeout-minutes: 355
     env:
       MODE: ${{ needs.prepare.outputs.mode }}
@@ -148,16 +150,18 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
+          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
           restore-keys: |
-            swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-
-            swiftgram-xcode27-
+            swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-
+            swiftgram-xcode266-intel-
 
       - name: Compile
         id: compile
         working-directory: swiftgram
         run: |
           set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
+          python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/intel_host.py" .
           sw_vers; xcodebuild -version; sysctl -n hw.ncpu hw.memsize; df -h /
           python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile_inputs.py" "$RUNNER_TEMP/stand-in"
           # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
@@ -239,7 +243,7 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
+          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
 
       # The save step reports success even when nothing was saved.
       - name: Confirm the save
@@ -249,7 +253,7 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode27-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
+          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
           lookup-only: true
           fail-on-cache-miss: true
 
