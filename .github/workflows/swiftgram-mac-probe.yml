@@ -1,0 +1,30 @@
+name: Swiftgram Mac probe
+
+# Shows which Mac types GitHub hands out right now, and which Xcode versions they have.
+on:
+  push:
+    branches: [claude/swiftgram-signing]
+    paths: [.github/workflows/swiftgram-mac-probe.yml]
+
+permissions: {}
+
+jobs:
+  probe:
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [macos-26, macos-15, macos-26-intel]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 5
+    steps:
+      - name: Show the machine
+        run: |
+          sw_vers; uname -m; sysctl -n hw.ncpu hw.memsize; df -h /
+          ls -d /Applications/Xcode*.app
+          for x in /Applications/Xcode_2*.app; do
+            [ -L "$x" ] && continue
+            echo "== $x"; DEVELOPER_DIR="$x" xcodebuild -version | tr '\n' ' '
+            DEVELOPER_DIR="$x" xcrun swiftc --version 2>/dev/null | head -1
+            ls "$x/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs"
+          done
