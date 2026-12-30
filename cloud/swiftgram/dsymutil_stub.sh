@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stands in for dsymutil on the Intel build Mac, which runs out of memory making debug symbols for the whole app.
+# Stands in for dsymutil on GitHub's Mac, which has too little memory for making debug symbols for the whole app.
 # Bazel still expects the output file. The symbols aren't part of the app and aren't kept.
 # Takes: dsymutil BINARY -o OUT --no-swiftmodule-timestamp [--flat]
 if [[ "${1:-}" == --version ]]; then echo "dsymutil stand-in"; exit 0; fi

@@ -1,11 +1,14 @@
 #!/bin/bash
-# Compiles Swiftgram on GitHub's Intel Mac, from the Swiftgram checkout.
+# Compiles Swiftgram on GitHub's Mac, from the Swiftgram checkout, one part at a time so each part can be saved.
 #
-#     compile.sh main     compile, but stop once the main app code (TelegramUI) is done so it can be saved
-#     compile.sh finish   carry on to the finished app
+#     compile.sh NAME
 #
-# Writes finished=true|false to GITHUB_OUTPUT. Exits non-zero if the build failed, ran out of time or was about to
-# run out of memory. A Mac that runs out of memory dies without a log or a save, so this stops before that.
+# Writes to GITHUB_OUTPUT:
+#     state=finished   the app is at $RUNNER_TEMP/Swiftgram.ipa
+#     state=again      stopped on purpose; the next part carries on
+#     state=failed     the build is broken, trying again won't help (also exits non-zero)
+#     save=true|false  whether there is anything new to save
+# A Mac that runs out of memory dies without a log or a save, so this stops before that and goes on more slowly.
 # Needs: RUNNER_TEMP, BUILD_NUMBER, HOME. STARTED is when the job's compile began (seconds since 1970).
 set -euo pipefail
 
@@ -16,10 +19,24 @@ log="$RUNNER_TEMP/build-$phase.log"
 why="$RUNNER_TEMP/stopped-$phase"
 tick="${TICK:-10}"
 deadline=$(( ${STARTED:-$(date +%s)} + ${TIME_LIMIT:-18600} ))
+slice="${SLICE:-6000}"            # save about this often (seconds)
+slow="$RUNNER_TEMP/one-at-a-time" # there once memory ran short
+main_saved="$RUNNER_TEMP/main-app-saved"
 max_swap_mb="${MAX_SWAP_MB:-14000}"
-min_disk_mb="${MIN_DISK_MB:-8000}"
+min_disk_mb="${MIN_DISK_MB:-4000}"
 begun=$(date +%s)
 rm -f "$why"; : > "$log"
+result() { printf 'state=%s\nsave=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+
+if (( begun > deadline - 600 )); then
+  echo "No time left on this Mac. The next one carries on."
+  result again false
+  exit 0
+fi
+if [[ -e "$slow" ]]; then
+  echo "Running one step at a time."
+  echo 'build --local_resources=cpu=1' >> "$HOME/.bazelrc"
+fi
 
 swap_mb() { sysctl -n vm.swapusage 2>/dev/null | sed -n 's/.*used = \([0-9]*\).*/\1/p'; }
 disk_mb() { df -m "$HOME" | awk 'NR==2 {print $4}'; }
@@ -36,6 +53,9 @@ stop_build() {
 main_app_done() {
   compgen -G "$root/*/execroot/*/bazel-out/*/bin/submodules/TelegramUI/libTelegramUI.*" > /dev/null
 }
+
+# Seconds the oldest running step has taken, from Bazel's last progress line. Stopping loses that step's work.
+step_age() { grep -E '^\[[0-9,]+ / ' "$log" | tail -1 | sed -n 's/.*; \([0-9]*\)s .*/\1/p'; }
 
 nice -n 10 python3 build-system/Make/Make.py --overrideXcodeVersion --bazelUserRoot="$root" --cacheDir="$cache" \
   build --continueOnError --configurationPath="$RUNNER_TEMP/config.json" \
@@ -66,9 +86,12 @@ while kill -0 "$build" 2>/dev/null; do
   elif (( $(disk_mb) < min_disk_mb )); then
     memory_report; stop_build "about to run out of disk space"
   # Already there in the first minutes means it came from the saved files, so there's nothing new to save.
-  elif [[ "$phase" == main ]] && (( $(date +%s) - begun > ${SAVE_AFTER:-900} )) && main_app_done; then
+  elif [[ ! -e "$main_saved" ]] && (( $(date +%s) - begun > ${SAVE_AFTER:-900} )) && main_app_done; then
     sleep "$(( tick * 3 ))"  # let Bazel finish copying it to the cache
+    touch "$main_saved"
     stop_build "main app code done"
+  elif (( $(date +%s) - begun > slice )) && age="$(step_age)" && (( ${age:-0} < 90 )); then
+    stop_build "time to save"
   fi
 done
 status=0
@@ -81,17 +104,29 @@ memory_report
 if (( status == 0 )); then
   cp bazel-bin/Telegram/Swiftgram.ipa "$RUNNER_TEMP/Swiftgram.ipa"
   ls -l "$RUNNER_TEMP/Swiftgram.ipa"
-  echo "finished=true" >> "$GITHUB_OUTPUT"
+  result finished false
   exit 0
 fi
-echo "finished=false" >> "$GITHUB_OUTPUT"
-if [[ -e "$why" && "$(cat "$why")" == "main app code done" ]]; then
-  echo "The main app code is compiled. Saving it before going on."
+stopped="$(cat "$why" 2>/dev/null || true)"
+case "$stopped" in
+  "about to run out of memory")
+    if [[ -e "$slow" ]]; then
+      echo "::error title=Compile::Out of memory even with one step at a time."
+      result failed true
+      exit 1
+    fi
+    touch "$slow" ;;
+  "about to run out of disk space")
+    echo "::error title=Compile::Out of disk space."
+    result failed true
+    exit 1 ;;
+esac
+if [[ -n "$stopped" ]]; then
+  echo "Stopped: $stopped. The next part carries on from here."
+  result again true
   exit 0
 fi
-if [[ -e "$why" ]]; then
-  echo "::error title=Compile::Stopped: $(cat "$why"). Run it again to carry on from the saved files."
-fi
+result failed true
 echo "== Errors"
 grep -E 'error:|ERROR:|FAILED' "$log" | sort -u | cut -c1-600 | head -200 || true
 echo "== Compiler crashes"

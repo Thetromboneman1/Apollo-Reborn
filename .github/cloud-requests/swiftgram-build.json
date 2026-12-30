@@ -1,7 +1,6 @@
 {
-  "requested_at": "2026-12-30T09:11:37Z",
+  "requested_at": "2026-12-30T14:16:18Z",
   "mode": "release",
-  "commit": "186eaa67bf5002480245462928787d549bf084f6",
-  "note": "Swiftgram 13.5.1 with the Boneman features",
-  "app_from_run": 52710373260
+  "commit": "0c141a9528c3b0c6b5ace173ddb8c9d2804eae1d",
+  "note": "Swiftgram 13.5.1 with the Boneman features, fully optimized, Xcode 27"
 }

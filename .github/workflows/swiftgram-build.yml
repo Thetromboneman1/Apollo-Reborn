@@ -3,10 +3,12 @@ name: Swiftgram build
 # Builds the Swiftgram fork, signs it with the existing cloud certificate and
 # publishes it to its own install page. Apollo's own workflows aren't involved.
 #   1. Linux: check 1Password and Apple, make the signing files.
-#   2. Mac: compile only. Swiftgram needs Xcode, so this can't run on Linux.
-#      No signing material reaches this machine, and the 1Password token only
-#      the step that decrypts the build configuration, before any of
-#      Swiftgram's code is there.
+#   2. Mac: compile only, in swiftgram-compile.yml, on Apple silicon with
+#      Xcode 27. GitHub has few of those free, so it tries up to 8 times, each
+#      try carrying on from what the last one saved. No signing material
+#      reaches this machine, and the 1Password token only the step that
+#      decrypts the build configuration, before any of Swiftgram's code is
+#      there.
 #   3. Linux: sign, verify and (in release mode) publish.
 # Artifacts and logs of a public repository are public, so what passes between
 # the jobs is encrypted (cloud/swiftgram/handoff.py).
@@ -117,181 +119,156 @@ jobs:
         if: always()
         run: rm -rf "$RUNNER_TEMP/signing" "$RUNNER_TEMP/config.json"
 
-  compile:
-    name: Compile on an Intel Mac
-    needs: prepare
-    if: needs.prepare.outputs.app_from_run == ''
-    # GitHub's Xcode 27 Macs are rarely free, so the queue drops the job. Its Intel Macs start in seconds and stop
-    # at Xcode 26.6.
-    runs-on: macos-26-intel
-    timeout-minutes: 355
-    env:
-      MODE: ${{ needs.prepare.outputs.mode }}
-      BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-    steps:
-      - name: Check out the scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: scripts-checkout
-          sparse-checkout: cloud/swiftgram
-          persist-credentials: false
-          submodules: false
+  try1:
+    name: Compile, try 1
+    needs: [prepare]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 1
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Decrypt the build configuration
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
-          CONFIG: ${{ needs.prepare.outputs.config }}
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
-          printf '%s' "$CONFIG" | base64 -d > "$RUNNER_TEMP/config.enc"
-          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py open \
-            "$RUNNER_TEMP/config.enc" "$RUNNER_TEMP/config.json"
-          if [[ "$MODE" == release ]]; then
-            python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print("::add-mask::"+c["api_id"]); print("::add-mask::"+c["api_hash"])' "$RUNNER_TEMP/config.json"
-          fi
+  try2:
+    name: Compile, try 2
+    needs: [prepare, try1]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 2
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Check out Swiftgram
-        id: source
-        # Takes about 3 minutes; it once hung for over 20.
-        timeout-minutes: 10
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Thetromboneman1/Swiftgram-iOS
-          ref: ${{ needs.prepare.outputs.commit }}
-          path: swiftgram
-          persist-credentials: false
-          submodules: recursive
+  try3:
+    name: Compile, try 3
+    needs: [prepare, try1, try2]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 3
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Check out Swiftgram again if that failed
-        if: steps.source.outcome != 'success'
-        timeout-minutes: 15
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: Thetromboneman1/Swiftgram-iOS
-          ref: ${{ needs.prepare.outputs.commit }}
-          path: swiftgram
-          persist-credentials: false
-          submodules: recursive
+  try4:
+    name: Compile, try 4
+    needs: [prepare, try1, try2, try3]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 4
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Restore compiled files
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
-          restore-keys: |
-            swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-
-            swiftgram-xcode266-intel-
+  try5:
+    name: Compile, try 5
+    needs: [prepare, try1, try2, try3, try4]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 5
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Set up the Mac
-        working-directory: swiftgram
-        run: |
-          set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-          scripts="$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram"
-          python3 "$scripts/intel_host.py" .
-          sw_vers; xcodebuild -version; sysctl -n hw.ncpu hw.memsize; df -h /
-          python3 "$scripts/compile_inputs.py" "$RUNNER_TEMP/stand-in"
-          # Debug symbols for the whole app take more memory than this Mac has, and aren't kept.
-          tool="$(xcrun --find dsymutil)"
-          if sudo mv "$tool" "$tool.real"; then
-            sudo install -m 755 "$scripts/dsymutil_stub.sh" "$tool" || sudo mv "$tool.real" "$tool"
-          fi
-          [[ "$(xcrun dsymutil --version)" == "dsymutil stand-in" ]] || echo "::warning::Still using the real dsymutil."
-          {
-            # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
-            echo 'build --features=disable_legacy_signing'
-            echo 'build --curses=no --color=no --show_progress_rate_limit=60'
-            # One heavy step at a time, or the last links together run the Mac out of memory.
-            echo 'build --local_resources=cpu=1'
-          } >> "$HOME/.bazelrc"
-          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+  try6:
+    name: Compile, try 6
+    needs: [prepare, try1, try2, try3, try4, try5]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 6
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      - name: Compile
-        id: compile
-        working-directory: swiftgram
-        run: bash "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile.sh" main
+  try7:
+    name: Compile, try 7
+    needs: [prepare, try1, try2, try3, try4, try5, try6]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 7
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
-      # Bazel keeps running after a cancelled or failed build, and a file that changes while it is packed loses the save.
-      - name: Stop Bazel before saving
-        if: always() && (steps.compile.outcome == 'failure' || steps.compile.outcome == 'cancelled')
-        run: bash scripts-checkout/cloud/swiftgram/stop_bazel.sh
-
-      # Caches of a public repository aren't private. A check run holds placeholder keys. A release run is saved too,
-      # so the next one can carry on, after dropping every file with the real keys in it.
-      - name: Drop files holding the Telegram keys
-        id: scrub
-        if: always() && contains('success failure', steps.compile.outcome) && steps.compile.outputs.finished != 'true'
-        run: python3 scripts-checkout/cloud/swiftgram/drop_keys.py "$RUNNER_TEMP/config.json" "$HOME/swiftgram-bazel-cache"
-
-      - name: Save compiled files
-        if: always() && steps.scrub.outcome == 'success'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
-
-      # The save step reports success even when nothing was saved.
-      - name: Confirm the save
-        if: always() && steps.scrub.outcome == 'success'
-        continue-on-error: ${{ steps.compile.outcome == 'success' }}
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
-          lookup-only: true
-          fail-on-cache-miss: true
-
-      - name: Finish the app
-        id: finish
-        if: steps.compile.outputs.finished != 'true'
-        working-directory: swiftgram
-        run: bash "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile.sh" finish
-
-      - name: Stop Bazel before saving again
-        if: always() && (steps.finish.outcome == 'failure' || steps.finish.outcome == 'cancelled')
-        run: bash scripts-checkout/cloud/swiftgram/stop_bazel.sh
-
-      - name: Drop files holding the Telegram keys again
-        id: scrub2
-        if: always() && steps.finish.outcome == 'failure'
-        run: python3 scripts-checkout/cloud/swiftgram/drop_keys.py "$RUNNER_TEMP/config.json" "$HOME/swiftgram-bazel-cache"
-
-      - name: Save compiled files again
-        if: always() && steps.scrub2.outcome == 'success'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: ~/swiftgram-bazel-cache
-          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}-2
-
-      - name: Encrypt the unsigned app
-        env:
-          PUBKEY: ${{ needs.prepare.outputs.pubkey }}
-        run: |
-          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py seal \
-            --pubkey "$PUBKEY" "$RUNNER_TEMP/Swiftgram.ipa" "$RUNNER_TEMP/swiftgram-unsigned.enc"
-
-      - name: Upload the encrypted app
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: swiftgram-unsigned-encrypted
-          path: ${{ runner.temp }}/swiftgram-unsigned.enc
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
-
-      - name: Remove the build configuration
-        if: always()
-        run: rm -f "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/Swiftgram.ipa"
+  try8:
+    name: Compile, try 8
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 8
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
   sign:
     name: Sign and publish
-    needs: [prepare, compile]
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
-      (needs.compile.result == 'success' || needs.prepare.outputs.app_from_run != '')
+      (contains(needs.*.outputs.verdict, 'finished') || needs.prepare.outputs.app_from_run != '')
     # Only publishing has to take turns. A hung compile must not hold up the next run.
     concurrency:
       group: swiftgram-publish

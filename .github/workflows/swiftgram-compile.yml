@@ -1,0 +1,213 @@
+name: Swiftgram compile
+
+# One try at compiling Swiftgram on GitHub's Apple silicon Mac with Xcode 27, called by swiftgram-build.yml.
+# These Macs are scarce: GitHub drops a job that waits 15 minutes for one. The caller then tries again, and each try
+# carries on from the files the last one saved. No signing material reaches this machine.
+
+on:
+  workflow_call:
+    inputs:
+      try:
+        type: number
+        required: true
+      mode:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      build_number:
+        type: string
+        required: true
+      pubkey:
+        type: string
+        required: true
+      config:
+        type: string
+        required: true
+      one_at_a_time:
+        description: A Mac was lost before, probably out of memory
+        type: boolean
+        required: true
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN:
+        required: true
+    outputs:
+      verdict:
+        description: finished, failed, or empty to try again
+        value: ${{ jobs.compile.outputs.verdict }}
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Xcode 27 on Apple silicon
+    runs-on: xcode-27
+    timeout-minutes: 355
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    env:
+      MODE: ${{ inputs.mode }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      KEY: swiftgram-xcode27-${{ inputs.commit }}-${{ github.run_id }}-${{ inputs.try }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: scripts-checkout
+          sparse-checkout: cloud/swiftgram
+          persist-credentials: false
+          submodules: false
+
+      - name: Decrypt the build configuration
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+          CONFIG: ${{ inputs.config }}
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet 'cryptography>=42,<47'
+          printf '%s' "$CONFIG" | base64 -d > "$RUNNER_TEMP/config.enc"
+          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py open \
+            "$RUNNER_TEMP/config.enc" "$RUNNER_TEMP/config.json"
+          if [[ "$MODE" == release ]]; then
+            python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print("::add-mask::"+c["api_id"]); print("::add-mask::"+c["api_hash"])' "$RUNNER_TEMP/config.json"
+          fi
+
+      - name: Check out Swiftgram
+        id: source
+        # Takes about 3 minutes; it once hung for over 20.
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Thetromboneman1/Swiftgram-iOS
+          ref: ${{ inputs.commit }}
+          path: swiftgram
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Check out Swiftgram again if that failed
+        if: steps.source.outcome != 'success'
+        timeout-minutes: 15
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Thetromboneman1/Swiftgram-iOS
+          ref: ${{ inputs.commit }}
+          path: swiftgram
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Restore compiled files
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/swiftgram-bazel-cache
+          key: ${{ env.KEY }}
+          restore-keys: |
+            swiftgram-xcode27-${{ inputs.commit }}-
+            swiftgram-xcode27-
+
+      - name: Set up the Mac
+        working-directory: swiftgram
+        env:
+          ONE_AT_A_TIME: ${{ inputs.one_at_a_time }}
+        run: |
+          set -euo pipefail
+          scripts="$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram"
+          sw_vers; uname -m; xcodebuild -version; sysctl -n hw.ncpu hw.memsize
+          [[ "$(uname -m)" == arm64 && "$(xcodebuild -version)" == "Xcode 27."* ]]
+          # The build needs more room than this Mac has free. Only the selected Xcode stays.
+          keep="$(cd "$(xcode-select -p)/../.." && pwd -P)"
+          for xcode in /Applications/Xcode*.app; do
+            if [[ ! -L "$xcode" && "$xcode" != "$keep" ]]; then echo "Removing $xcode"; sudo rm -rf "$xcode"; fi
+          done
+          df -h /
+          python3 "$scripts/compile_inputs.py" "$RUNNER_TEMP/stand-in"
+          # Debug symbols for the whole app take more memory than this Mac has, and aren't kept.
+          tool="$(xcrun --find dsymutil)"
+          if sudo mv "$tool" "$tool.real"; then
+            sudo install -m 755 "$scripts/dsymutil_stub.sh" "$tool" || sudo mv "$tool.real" "$tool"
+          fi
+          [[ "$(xcrun dsymutil --version)" == "dsymutil stand-in" ]] || echo "::warning::Still using the real dsymutil."
+          {
+            # Bazel takes a quarter of the memory by default, which is too little for this many steps on 7 GB.
+            echo 'startup --host_jvm_args=-Xmx2500m'
+            # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
+            echo 'build --features=disable_legacy_signing'
+            echo 'build --curses=no --color=no --show_progress_rate_limit=60'
+          } >> "$HOME/.bazelrc"
+          if [[ "$ONE_AT_A_TIME" == true ]]; then touch "$RUNNER_TEMP/one-at-a-time"; fi
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Compile, part 1
+        id: part1
+        uses: ./scripts-checkout/cloud/swiftgram/part
+        with:
+          name: part1
+          key: ${{ env.KEY }}
+
+      - name: Compile, part 2
+        id: part2
+        if: steps.part1.outputs.state == 'again'
+        uses: ./scripts-checkout/cloud/swiftgram/part
+        with:
+          name: part2
+          key: ${{ env.KEY }}
+
+      - name: Compile, part 3
+        id: part3
+        if: steps.part2.outputs.state == 'again'
+        uses: ./scripts-checkout/cloud/swiftgram/part
+        with:
+          name: part3
+          key: ${{ env.KEY }}
+
+      - name: Compile, part 4
+        id: part4
+        if: steps.part3.outputs.state == 'again'
+        uses: ./scripts-checkout/cloud/swiftgram/part
+        with:
+          name: part4
+          key: ${{ env.KEY }}
+
+      - name: Compile, part 5
+        id: part5
+        if: steps.part4.outputs.state == 'again'
+        uses: ./scripts-checkout/cloud/swiftgram/part
+        with:
+          name: part5
+          key: ${{ env.KEY }}
+
+      - name: Give the verdict
+        id: verdict
+        if: always()
+        env:
+          STATES: ${{ steps.part1.outputs.state }} ${{ steps.part2.outputs.state }} ${{ steps.part3.outputs.state }} ${{ steps.part4.outputs.state }} ${{ steps.part5.outputs.state }}
+        run: |
+          case "$STATES" in
+            *finished*) echo "verdict=finished" ;;
+            *failed*) echo "verdict=failed" ;;
+          esac >> "$GITHUB_OUTPUT"
+
+      - name: Encrypt the unsigned app
+        if: steps.verdict.outputs.verdict == 'finished'
+        env:
+          PUBKEY: ${{ inputs.pubkey }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" scripts-checkout/cloud/swiftgram/handoff.py seal \
+            --pubkey "$PUBKEY" "$RUNNER_TEMP/Swiftgram.ipa" "$RUNNER_TEMP/swiftgram-unsigned.enc"
+
+      - name: Upload the encrypted app
+        if: steps.verdict.outputs.verdict == 'finished'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: swiftgram-unsigned-encrypted
+          path: ${{ runner.temp }}/swiftgram-unsigned.enc
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Remove the build configuration
+        if: always()
+        run: rm -f "$RUNNER_TEMP/config.json" "$RUNNER_TEMP/Swiftgram.ipa"

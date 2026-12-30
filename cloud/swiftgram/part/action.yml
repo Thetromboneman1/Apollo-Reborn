@@ -1,0 +1,41 @@
+name: Compile part of Swiftgram
+description: Compiles for a while, then saves what is compiled so far.
+inputs:
+  name:
+    description: Name of this part, unique in the job
+    required: true
+  key:
+    description: Cache key prefix; run, try and part are added to it
+    required: true
+outputs:
+  state:
+    description: finished, again or failed
+    value: ${{ steps.compile.outputs.state }}
+runs:
+  using: composite
+  steps:
+    - name: Compile
+      id: compile
+      shell: bash
+      working-directory: swiftgram
+      run: bash "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile.sh" "${{ inputs.name }}"
+
+    # Bazel keeps running after a cancelled or failed build, and a file that changes while it is packed loses the save.
+    - name: Stop Bazel before saving
+      if: always() && (steps.compile.outcome == 'failure' || steps.compile.outcome == 'cancelled')
+      shell: bash
+      run: bash scripts-checkout/cloud/swiftgram/stop_bazel.sh
+
+    # Caches of a public repository aren't private, so every file with the Telegram keys in it goes first.
+    - name: Drop files holding the Telegram keys
+      id: scrub
+      if: always() && steps.compile.outputs.save == 'true'
+      shell: bash
+      run: python3 scripts-checkout/cloud/swiftgram/drop_keys.py "$RUNNER_TEMP/config.json" "$HOME/swiftgram-bazel-cache"
+
+    - name: Save compiled files
+      if: always() && steps.scrub.outcome == 'success'
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      with:
+        path: ~/swiftgram-bazel-cache
+        key: ${{ inputs.key }}-${{ inputs.name }}
