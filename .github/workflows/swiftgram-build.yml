@@ -3,7 +3,7 @@ name: Swiftgram build
 # Builds the Swiftgram fork, signs it with the existing cloud certificate and
 # publishes it to its own install page. Apollo's own workflows aren't involved.
 #   1. Linux: check 1Password and Apple, make the signing files.
-#   2. Mac: compile only. Swiftgram needs Xcode 27, so this can't run on Linux.
+#   2. Mac: compile only. Swiftgram needs Xcode, so this can't run on Linux.
 #      No signing material reaches this machine, and the 1Password token only
 #      the step that decrypts the build configuration, before any of
 #      Swiftgram's code is there.
@@ -166,94 +166,49 @@ jobs:
             swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-
             swiftgram-xcode266-intel-
 
-      - name: Compile
-        id: compile
+      - name: Set up the Mac
         working-directory: swiftgram
         run: |
           set -euo pipefail
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
-          python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/intel_host.py" .
+          scripts="$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram"
+          python3 "$scripts/intel_host.py" .
           sw_vers; xcodebuild -version; sysctl -n hw.ncpu hw.memsize; df -h /
-          python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile_inputs.py" "$RUNNER_TEMP/stand-in"
-          # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
-          echo 'build --features=disable_legacy_signing' >> "$HOME/.bazelrc"
-          echo 'build --curses=no --color=no --show_progress_rate_limit=60' >> "$HOME/.bazelrc"
-          log="$RUNNER_TEMP/build.log"
-          python3 build-system/Make/Make.py --overrideXcodeVersion \
-            --bazelUserRoot="$HOME/swiftgram-bazel-root" --cacheDir="$HOME/swiftgram-bazel-cache" \
-            build --continueOnError --configurationPath="$RUNNER_TEMP/config.json" \
-            --codesigningInformationPath="$RUNNER_TEMP/stand-in" \
-            --buildNumber="$BUILD_NUMBER" --configuration=release_arm64 > "$log" 2>&1 &
-          build=$!
-          # Stop early enough to save what was compiled; the next run carries on from there.
-          (
-            sleep 18600
-            echo "::error title=Compile::Out of time. Run it again to carry on from the saved files."
-            pkill -TERM -f 'swiftgram-bazel-root.* build' || true
-            sleep 90
-            pkill -KILL -f swiftgram-bazel-root || true
-          ) &
-          timer=$!
-          tail -f "$log" | grep --line-buffered -E '^\[[0-9,]+ / |^INFO: (Elapsed|Build)|ERROR:|error:' &
-          progress=$!
-          status=0
-          wait "$build" || status=$?
-          pkill -P "$timer" || true
-          kill "$timer" "$progress" 2>/dev/null || true
-          pkill -f "tail -f $log" || true
-          df -h /; du -sh "$HOME/swiftgram-bazel-cache" || true
-          if (( status != 0 )); then
-            echo "== Errors"
-            grep -E 'error:|ERROR:|FAILED' "$log" | sort -u | cut -c1-600 | head -200 || true
-            echo "== Compiler crashes"
-            grep -nE '^ *[0-9]+\.[[:space:]]|Stack dump|Fatal error|SIL verification|Assertion|Begin Error|End Error' "$log" \
-              | grep -v 'Program arguments' | cut -c1-600 | head -60 || true
-            echo "== End of the log"
-            tail -60 "$log" | cut -c1-2000
-            exit "$status"
+          python3 "$scripts/compile_inputs.py" "$RUNNER_TEMP/stand-in"
+          # Debug symbols for the whole app take more memory than this Mac has, and aren't kept.
+          tool="$(xcrun --find dsymutil)"
+          if sudo mv "$tool" "$tool.real"; then
+            sudo install -m 755 "$scripts/dsymutil_stub.sh" "$tool" || sudo mv "$tool.real" "$tool"
           fi
-          cp bazel-bin/Telegram/Swiftgram.ipa "$RUNNER_TEMP/Swiftgram.ipa"
-          ls -l "$RUNNER_TEMP/Swiftgram.ipa"
+          [[ "$(xcrun dsymutil --version)" == "dsymutil stand-in" ]] || echo "::warning::Still using the real dsymutil."
+          {
+            # Bazel would sign with a certificate this machine doesn't have. The Linux job signs instead.
+            echo 'build --features=disable_legacy_signing'
+            echo 'build --curses=no --color=no --show_progress_rate_limit=60'
+            # One heavy step at a time, or the last links together run the Mac out of memory.
+            echo 'build --local_resources=cpu=1'
+          } >> "$HOME/.bazelrc"
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Compile
+        id: compile
+        working-directory: swiftgram
+        run: bash "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile.sh" main
 
       # Bazel keeps running after a cancelled or failed build, and a file that changes while it is packed loses the save.
       - name: Stop Bazel before saving
-        if: always() && steps.compile.outcome != 'skipped' && steps.compile.outcome != 'success'
-        run: |
-          for _ in $(seq 20); do
-            pkill -KILL -f swiftgram-bazel-root || exit 0
-            sleep 1
-          done
-          echo "::error::Bazel is still running"; exit 1
+        if: always() && (steps.compile.outcome == 'failure' || steps.compile.outcome == 'cancelled')
+        run: bash scripts-checkout/cloud/swiftgram/stop_bazel.sh
 
-      # Caches of a public repository aren't private. A check run holds placeholder keys. A release run that failed
-      # to compile is saved too, so the next one can carry on, after dropping every file with the real keys in it.
+      # Caches of a public repository aren't private. A check run holds placeholder keys. A release run is saved too,
+      # so the next one can carry on, after dropping every file with the real keys in it.
       - name: Drop files holding the Telegram keys
         id: scrub
-        if: always() && steps.compile.outcome == 'failure' && needs.prepare.outputs.mode == 'release'
-        run: |
-          set -euo pipefail
-          python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c["api_hash"]); print(c["api_id"])' \
-            "$RUNNER_TEMP/config.json" > "$RUNNER_TEMP/keys.txt"
-          trap 'rm -f "$RUNNER_TEMP/keys.txt"' EXIT
-          CACHE="$HOME/swiftgram-bazel-cache" python3 - "$RUNNER_TEMP/keys.txt" <<'PY'
-          import os, sys
-          keys = [line.encode() for line in open(sys.argv[1]).read().split()]
-          dropped = 0
-          for folder, _, names in os.walk(os.environ["CACHE"]):
-              for name in names:
-                  path = os.path.join(folder, name)
-                  data = open(path, "rb").read()
-                  # An archive could hide the keys behind compression, so archives go too.
-                  if data[:2] in (b"PK", b"\x1f\x8b") or any(key in data for key in keys):
-                      os.remove(path)
-                      dropped += 1
-          print(f"Dropped {dropped} files.")
-          PY
+        if: always() && contains('success failure', steps.compile.outcome) && steps.compile.outputs.finished != 'true'
+        run: python3 scripts-checkout/cloud/swiftgram/drop_keys.py "$RUNNER_TEMP/config.json" "$HOME/swiftgram-bazel-cache"
 
       - name: Save compiled files
-        if: >-
-          always() && steps.compile.outcome != 'skipped' &&
-          (needs.prepare.outputs.mode == 'check' || steps.scrub.outcome == 'success')
+        if: always() && steps.scrub.outcome == 'success'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/swiftgram-bazel-cache
@@ -261,15 +216,36 @@ jobs:
 
       # The save step reports success even when nothing was saved.
       - name: Confirm the save
-        if: >-
-          always() && steps.compile.outcome != 'skipped' &&
-          (needs.prepare.outputs.mode == 'check' || steps.scrub.outcome == 'success')
+        if: always() && steps.scrub.outcome == 'success'
+        continue-on-error: ${{ steps.compile.outcome == 'success' }}
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: ~/swiftgram-bazel-cache
           key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}
           lookup-only: true
           fail-on-cache-miss: true
+
+      - name: Finish the app
+        id: finish
+        if: steps.compile.outputs.finished != 'true'
+        working-directory: swiftgram
+        run: bash "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/compile.sh" finish
+
+      - name: Stop Bazel before saving again
+        if: always() && (steps.finish.outcome == 'failure' || steps.finish.outcome == 'cancelled')
+        run: bash scripts-checkout/cloud/swiftgram/stop_bazel.sh
+
+      - name: Drop files holding the Telegram keys again
+        id: scrub2
+        if: always() && steps.finish.outcome == 'failure'
+        run: python3 scripts-checkout/cloud/swiftgram/drop_keys.py "$RUNNER_TEMP/config.json" "$HOME/swiftgram-bazel-cache"
+
+      - name: Save compiled files again
+        if: always() && steps.scrub2.outcome == 'success'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/swiftgram-bazel-cache
+          key: swiftgram-xcode266-intel-${{ needs.prepare.outputs.commit }}-${{ github.run_id }}-2
 
       - name: Encrypt the unsigned app
         env:
