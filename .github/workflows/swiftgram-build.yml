@@ -17,6 +17,9 @@ name: Swiftgram build
 #           "release": real keys from 1Password, publishes the install page.
 #   commit  full SHA in Thetromboneman1/Swiftgram-iOS to build
 #   note    shown on the install page
+#   app_from_run  optional: ID of an earlier run that compiled the same commit
+#           in the same mode. Signs that app instead of compiling again (kept
+#           for 3 days).
 
 on:
   push:
@@ -25,6 +28,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   OP_VERSION: 2.30.3
@@ -43,6 +47,7 @@ jobs:
       mode: ${{ steps.request.outputs.mode }}
       commit: ${{ steps.request.outputs.commit }}
       build_number: ${{ steps.request.outputs.build_number }}
+      app_from_run: ${{ steps.request.outputs.app_from_run }}
       pubkey: ${{ steps.seal.outputs.pubkey }}
       config: ${{ steps.seal.outputs.config }}
     steps:
@@ -54,14 +59,27 @@ jobs:
 
       - name: Read the request
         id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 - >> "$GITHUB_OUTPUT" <<'PY'
-          import json, re, time
+          import base64, json, os, re, subprocess, time
           r = json.load(open(".github/cloud-requests/swiftgram-build.json"))
           assert r["mode"] in ("check", "release"), "mode must be check or release"
           assert re.fullmatch(r"[0-9a-f]{40}", r["commit"]), "commit must be a full SHA"
           print(f"mode={r['mode']}\ncommit={r['commit']}\nbuild_number={int(time.time())}")
+          earlier = r.get("app_from_run")
+          if earlier is not None:
+              assert isinstance(earlier, int), "app_from_run must be a run ID"
+              api = lambda path: json.loads(subprocess.check_output(
+                  ["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}"]))
+              run = api(f"actions/runs/{earlier}")
+              assert run["path"].startswith(".github/workflows/swiftgram-build.yml"), "not a run of this workflow"
+              old = json.loads(base64.b64decode(api(
+                  f"contents/.github/cloud-requests/swiftgram-build.json?ref={run['head_sha']}")["content"]))
+              assert (old["mode"], old["commit"]) == (r["mode"], r["commit"]), "that run built something else"
+              print(f"app_from_run={earlier}")
           PY
 
       - name: Install 1Password CLI, rcodesign and Python crypto
@@ -102,6 +120,7 @@ jobs:
   compile:
     name: Compile on an Intel Mac
     needs: prepare
+    if: needs.prepare.outputs.app_from_run == ''
     # GitHub's Xcode 27 Macs are rarely free, so the queue drops the job. Its Intel Macs start in seconds and stop
     # at Xcode 26.6.
     runs-on: macos-26-intel
@@ -270,6 +289,9 @@ jobs:
   sign:
     name: Sign and publish
     needs: [prepare, compile]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' &&
+      (needs.compile.result == 'success' || needs.prepare.outputs.app_from_run != '')
     # Only publishing has to take turns. A hung compile must not hold up the next run.
     concurrency:
       group: swiftgram-publish
@@ -294,12 +316,16 @@ jobs:
         with:
           name: swiftgram-unsigned-encrypted
           path: ${{ runner.temp }}/unsigned
+          run-id: ${{ needs.prepare.outputs.app_from_run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Decrypt the app
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+          APP_RUN: ${{ needs.prepare.outputs.app_from_run || github.run_id }}
         run: |
-          python cloud/swiftgram/handoff.py open \
+          # The app was encrypted for the run that compiled it.
+          GITHUB_RUN_ID="$APP_RUN" python cloud/swiftgram/handoff.py open \
             "$RUNNER_TEMP/unsigned/swiftgram-unsigned.enc" "$RUNNER_TEMP/unsigned/Swiftgram.ipa"
 
       - name: Get the certificate and profiles

@@ -188,6 +188,9 @@ def sign(ipa: Path, signing_dir: Path, out: Path, rcodesign: str) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         app = unpack(ipa, work)
+        # rcodesign takes every RCODESIGN_* variable for a setting of its own and stops at one it doesn't know,
+        # such as the workflow's RCODESIGN_SHA256.
+        environment = {k: v for k, v in os.environ.items() if not k.startswith("RCODESIGN_")}
 
         def run(target: Path, entitlements: dict | None = None) -> None:
             command = [rcodesign, "sign", "--p12-file", str(signing_dir / "signing.p12"), "--p12-password-file",
@@ -196,7 +199,7 @@ def sign(ipa: Path, signing_dir: Path, out: Path, rcodesign: str) -> None:
                 plist = work / "entitlements.plist"
                 plist.write_bytes(plistlib.dumps(entitlements))
                 command += ["--entitlements-xml-file", str(plist)]
-            result = subprocess.run([*command, str(target)], capture_output=True, text=True)
+            result = subprocess.run([*command, str(target)], capture_output=True, text=True, env=environment)
             if result.returncode:
                 print(result.stderr[-1500:], flush=True)
                 raise SetupError(f"Could not sign {target.relative_to(app.parent)}.")
