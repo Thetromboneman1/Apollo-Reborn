@@ -5,6 +5,7 @@
 
 Swiftgram pins the Apple silicon downloads of three build tools. This swaps in the Intel downloads of the same
 releases, and drops the link to ScreenCaptureKit, which the iOS 26 SDK doesn't have. The app itself is still arm64.
+Xcode 26.6's compiler crashes while optimizing the share sheet, so that one module is built without optimization.
 """
 from __future__ import annotations
 
@@ -28,6 +29,9 @@ SWAPS = {
     ],
     "submodules/TelegramCallsUI/BUILD": [
         ('["-Wl,-weak_framework,ScreenCaptureKit"]', "[]"),
+    ],
+    "submodules/TelegramUI/Components/ShareScreen/BUILD": [
+        ('"-warnings-as-errors",', '"-warnings-as-errors", "-Onone",'),
     ],
 }
 

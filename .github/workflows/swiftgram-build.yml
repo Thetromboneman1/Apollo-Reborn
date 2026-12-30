@@ -194,6 +194,9 @@ jobs:
           if (( status != 0 )); then
             echo "== Errors"
             grep -E 'error:|ERROR:|FAILED' "$log" | sort -u | cut -c1-600 | head -200 || true
+            echo "== Compiler crashes"
+            grep -nE '^ *[0-9]+\.[[:space:]]|Stack dump|Fatal error|SIL verification|Assertion|Begin Error|End Error' "$log" \
+              | grep -v 'Program arguments' | cut -c1-600 | head -60 || true
             echo "== End of the log"
             tail -60 "$log" | cut -c1-2000
             exit "$status"
