@@ -130,6 +130,10 @@ jobs:
             sudo install -m 755 "$scripts/dsymutil_stub.sh" "$tool" || sudo mv "$tool.real" "$tool"
           fi
           [[ "$(xcrun dsymutil --version)" == "dsymutil stand-in" ]] || echo "::warning::Still using the real dsymutil."
+          # What a library's configure script tries first. Better to fail now than after an hour.
+          echo 'int main(void) { return 0; }' > "$RUNNER_TEMP/conftest.c"
+          xcrun --sdk iphoneos clang -arch arm64 -g -miphoneos-version-min=13.0 "$RUNNER_TEMP/conftest.c" \
+            -o "$RUNNER_TEMP/conftest"
           {
             # Bazel takes a quarter of the memory by default, which is too little for this many steps on 7 GB.
             echo 'startup --host_jvm_args=-Xmx2500m'
