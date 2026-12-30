@@ -41,7 +41,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/cloud
+          sparse-checkout: |
+            scripts/cloud
+            cloud/swiftgram
           submodules: false
 
       - name: Install 1Password CLI and Python crypto
@@ -66,3 +68,12 @@ jobs:
         run: |
           set -euo pipefail
           "${RUNNER_TEMP}/venv/bin/python" scripts/cloud/swiftgram_account_review.py | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Check that the Telegram API keys are readable
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+          APOLLO_CLOUD_VAULT: Apollo Cloud
+        run: |
+          set -euo pipefail
+          trap 'rm -f "${RUNNER_TEMP}/telegram.json"' EXIT
+          "${RUNNER_TEMP}/venv/bin/python" cloud/swiftgram/signing.py telegram-config --out "${RUNNER_TEMP}/telegram.json"
