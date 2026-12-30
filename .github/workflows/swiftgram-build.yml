@@ -4,7 +4,7 @@ name: Swiftgram build
 # publishes it to its own install page. Apollo's own workflows aren't involved.
 #   1. Linux: check 1Password and Apple, make the signing files.
 #   2. Mac: compile only, in swiftgram-compile.yml, on Apple silicon with
-#      Xcode 27. GitHub has few of those free, so it tries up to 8 times, each
+#      Xcode 27. GitHub has few of those free, so it tries up to 20 times, each
 #      try carrying on from what the last one saved. No signing material
 #      reaches this machine, and the 1Password token only the step that
 #      decrypts the build configuration, before any of Swiftgram's code is
@@ -263,9 +263,225 @@ jobs:
     secrets:
       OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
 
+  try9:
+    name: Compile, try 9
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 9
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try10:
+    name: Compile, try 10
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 10
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try11:
+    name: Compile, try 11
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 11
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try12:
+    name: Compile, try 12
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 12
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try13:
+    name: Compile, try 13
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 13
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try14:
+    name: Compile, try 14
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 14
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try15:
+    name: Compile, try 15
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 15
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try16:
+    name: Compile, try 16
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 16
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try17:
+    name: Compile, try 17
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15, try16]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 17
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try18:
+    name: Compile, try 18
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15, try16, try17]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 18
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try19:
+    name: Compile, try 19
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15, try16, try17, try18]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 19
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
+  try20:
+    name: Compile, try 20
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15, try16, try17, try18, try19]
+    if: >-
+      !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.app_from_run == '' &&
+      join(needs.*.outputs.verdict, '') == ''
+    uses: ./.github/workflows/swiftgram-compile.yml
+    with:
+      try: 20
+      mode: ${{ needs.prepare.outputs.mode }}
+      commit: ${{ needs.prepare.outputs.commit }}
+      build_number: ${{ needs.prepare.outputs.build_number }}
+      pubkey: ${{ needs.prepare.outputs.pubkey }}
+      config: ${{ needs.prepare.outputs.config }}
+      one_at_a_time: ${{ contains(needs.*.result, 'failure') }}
+    secrets:
+      OP_CLOUD_SIGNING_TOKEN: ${{ secrets.OP_CLOUD_SIGNING_TOKEN }}
+
   sign:
     name: Sign and publish
-    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8]
+    needs: [prepare, try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12, try13, try14, try15, try16, try17, try18, try19, try20]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
       (contains(needs.*.outputs.verdict, 'finished') || needs.prepare.outputs.app_from_run != '')
