@@ -45,7 +45,7 @@ jobs:
       - name: Compile until the crash
         working-directory: swiftgram
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           python3 "$GITHUB_WORKSPACE/scripts-checkout/cloud/swiftgram/intel_host.py" .
           git checkout submodules/TelegramUI/Components/ShareScreen/BUILD

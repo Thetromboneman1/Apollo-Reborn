@@ -138,6 +138,21 @@ jobs:
           fi
 
       - name: Check out Swiftgram
+        id: source
+        # Takes about 3 minutes; it once hung for over 20.
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Thetromboneman1/Swiftgram-iOS
+          ref: ${{ needs.prepare.outputs.commit }}
+          path: swiftgram
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Check out Swiftgram again if that failed
+        if: steps.source.outcome != 'success'
+        timeout-minutes: 15
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Thetromboneman1/Swiftgram-iOS
